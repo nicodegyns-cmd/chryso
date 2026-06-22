@@ -27,6 +27,32 @@ export default async function handler(req, res){
     const { id } = req.query || {}
     if (!id) return res.status(400).json({ error: 'missing id' })
 
+    // Guard: prevent reverting a prestation that's already invoiced or sent to billing
+    const currentRes = await pool.query('SELECT status FROM prestations WHERE id = $1', [id])
+    const currentStatus = currentRes.rows[0]?.status
+    if (!currentStatus) return res.status(404).json({ error: 'not found' })
+
+    const nextStatus = req.body?.status
+    if (currentStatus === 'Facturé' || currentStatus === 'Payé') {
+      if (nextStatus && nextStatus !== currentStatus && nextStatus !== 'Annulé') {
+        return res.status(409).json({ error: 'Cette prestation est déjà facturée et ne peut plus être modifiée.' })
+      }
+      if (!nextStatus || nextStatus === currentStatus) {
+        return res.status(409).json({ error: 'Cette prestation est déjà facturée et ne peut plus être modifiée.' })
+      }
+    }
+    if (currentStatus === 'Envoyé à la facturation') {
+      if (nextStatus && nextStatus !== 'Facturé' && nextStatus !== 'Annulé' && nextStatus !== currentStatus) {
+        return res.status(409).json({ error: 'Cette prestation a déjà été envoyée à la facturation et ne peut plus être modifiée.' })
+      }
+      if (!nextStatus || (nextStatus === currentStatus && Object.keys(req.body || {}).some(k => k !== 'status'))) {
+        const dataKeys = Object.keys(req.body || {}).filter(k => k !== 'status' && k !== 'validated_by_id' && k !== 'validated_by_email')
+        if (dataKeys.length > 0) {
+          return res.status(409).json({ error: 'Cette prestation a déjà été envoyée à la facturation et ne peut plus être modifiée.' })
+        }
+      }
+    }
+
     // apply allowed updates (Postgres placeholders $n)
     const allowed = ['hours_actual','garde_hours','sortie_hours','overtime_hours','comments','proof_image','remuneration_infi','remuneration_med','remuneration_sortie_infi','remuneration_sortie_med','status','expense_amount','expense_comment','expenses_json','validated_by_id','validated_by_email']
     const updates = []

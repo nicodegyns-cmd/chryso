@@ -567,7 +567,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     }
 
     // Prevent saving if status is locked (submitted or approved)
-    const lockedStatuses = ["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation']
+    const lockedStatuses = ["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé']
     if (lockedStatuses.includes(editing.status)) {
       alert('Cette prestation ne peut plus être modifiée.')
       return
@@ -827,7 +827,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
       }
 
       // Always set status to "En attente d'approbation" for non-admin/moderator users
-      if (!role || (role !== 'admin' && role !== 'moderator')){
+      if ((!role || (role !== 'admin' && role !== 'moderator')) && !['Facturé', 'Payé', 'Envoyé à la facturation'].includes(editing.status)) {
         effective.status = "En attente d'approbation"
       }
       const payLower = (effective.pay_type || '').toLowerCase()
@@ -1125,7 +1125,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                   // Prefer showing the prestation reference (`request_ref`) as a 5-digit code when available
                   const ref = '#' + editing.id
                   if (role === 'admin') return `📋 Détails demande ${ref}`
-                  if (editing.status === "En attente d'envoie" || editing.status === "En attente d'approbation" || editing.status === 'Envoyé à la facturation') return `👁️ Consulter prestation ${ref}`
+                  if (["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status)) return `👁️ Consulter prestation ${ref}`
                   return `✏️ Modifier prestation ${ref}`
                 })()
               }</h3>
@@ -1133,13 +1133,13 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
 
             <div style={{padding:24}}>
 
-            {(editing.status === "En attente d'envoie" || editing.status === "En attente d'approbation" || editing.status === 'Envoyé à la facturation') && role !== 'admin' && (
-              <div style={{padding:12,background: editing.status === 'Envoyé à la facturation' ? '#dcfce7' : editing.status === "En attente d'approbation" ? '#ede9fe' : '#fef3c7',border:`1px solid ${editing.status === 'Envoyé à la facturation' ? '#86efac' : editing.status === "En attente d'approbation" ? '#c4b5fd' : '#fcd34d'}`,borderRadius:6,marginBottom:12,color: editing.status === 'Envoyé à la facturation' ? '#166534' : editing.status === "En attente d'approbation" ? '#5b21b6' : '#92400e',fontSize:13}}>
-                <strong>{editing.status === 'Envoyé à la facturation' ? '✅ Cette prestation a été envoyée à la facturation' : editing.status === "En attente d'approbation" ? "🔒 Cette prestation est en attente d'approbation" : "🔒 Cette demande est en attente d'envoie"}</strong> — Vous pouvez consulter les informations mais vous ne pouvez plus les modifier.
+            {["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status) && role !== 'admin' && (
+              <div style={{padding:12,background: (editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#dcfce7' : editing.status === "En attente d'approbation" ? '#ede9fe' : '#fef3c7',border:`1px solid ${(editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#86efac' : editing.status === "En attente d'approbation" ? '#c4b5fd' : '#fcd34d'}`,borderRadius:6,marginBottom:12,color: (editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#166534' : editing.status === "En attente d'approbation" ? '#5b21b6' : '#92400e',fontSize:13}}>
+                <strong>{editing.status === 'Facturé' ? '✅ Cette prestation a été facturée' : editing.status === 'Payé' ? '✅ Cette prestation a été payée' : editing.status === 'Envoyé à la facturation' ? '✅ Cette prestation a été envoyée à la facturation' : editing.status === "En attente d'approbation" ? "🔒 Cette prestation est en attente d'approbation" : "🔒 Cette demande est en attente d'envoie"}</strong> — Vous pouvez consulter les informations mais vous ne pouvez plus les modifier.
               </div>
             )}
 
-            {(editing.status === "En attente d'envoie" || editing.status === "En attente d'approbation" || editing.status === 'Envoyé à la facturation') && role !== 'admin' ? (
+            {["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status) && role !== 'admin' ? (
               // User read-only view for blocked prestations: show submitted values with styled sections
               <div className="edit-grid" style={{gridTemplateColumns:'1fr',gap:16}}>
                 {console.log('[PrestationsTable] Rendering READ-ONLY view for blocked prestation. role:', role)}
@@ -1509,7 +1509,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
 
                 <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:12}}>
               {(() => {
-                const locked = ["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation'].includes(editing.status)
+                const locked = ["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status)
                 return (
                   <>
                     {role === 'admin' && editing.id && (
