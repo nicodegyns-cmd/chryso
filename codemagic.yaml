@@ -1,0 +1,44 @@
+# Configuration lue par Codemagic à la racine du dépôt.
+# L'app iPhone est dans mobile/. Elle charge https://fenix.nexio7.be.
+workflows:
+  fenix-ios:
+    name: Fénix iOS
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    working_directory: mobile
+    integrations:
+      app_store_connect: Fenix
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: be.nexio7.fenix
+      vars:
+        XCODE_WORKSPACE: App.xcworkspace
+        XCODE_SCHEME: App
+      node: 22
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Installer les dépendances
+        script: npm install
+      - name: Préparer le projet iOS
+        script: npx cap sync ios
+      - name: Signature
+        script: xcode-project use-profiles
+      - name: Numéro de build
+        script: |
+          cd ios/App
+          agvtool new-version -all "$BUILD_NUMBER"
+      - name: Compiler l'application
+        script: |
+          cd ios/App
+          xcode-project build-ipa \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - mobile/ios/App/build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
