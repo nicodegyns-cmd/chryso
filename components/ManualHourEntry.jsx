@@ -1,5 +1,7 @@
-﻿import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import styles from './ManualHourEntry.module.css'
+import { readProofAsDataUrl } from '../lib/readProofFile'
+import { toLocalISODate } from '../lib/localDate'
 
 const emptyForm = () => ({
   hours_actual: '',
@@ -272,7 +274,11 @@ export default function ManualHourEntry() {
         is_admin_override: true,
       }
       const res = await fetch('/api/admin/prestations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || err.message || `Erreur ${res.status}`) }
+      if (!res.ok) {
+        if (res.status === 413) throw new Error('Fichiers trop volumineux (erreur 413). Réduisez la taille des justificatifs puis réessayez.')
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.error || err.message || `Erreur ${res.status}`)
+      }
       setSaveSuccess(`Heures enregistrees pour ${userName(selectedUser)} - ${formatDate(selectedCard.date)}`)
       setSelectedCard(null); setFormData(emptyForm())
       setLoadingCards(true)
@@ -293,7 +299,7 @@ export default function ManualHourEntry() {
               onChange={e => { setSearchQuery(e.target.value); setShowSuggestions(true); if (!e.target.value) handleClearUser() }}
               onFocus={() => { if (searchQuery.length >= 2) setShowSuggestions(true) }}
               placeholder="Nom, prenom ou email..." disabled={!!selectedUser}
-              style={{ flex: 1, padding: '10px 14px', borderRadius: 8, border: '1px solid #d1d5db', fontSize: 14, outline: 'none' }}
+              style={{ flex: 1, padding: '10px 14px', borderRadius: 8, border: '1px solid var(--input-border)', fontSize: 14, outline: 'none', background: 'var(--input-bg)', color: 'var(--text)' }}
             />
             {selectedUser && (
               <button onClick={handleClearUser} style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #fca5a5', background: '#fee2e2', color: '#991b1b', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
@@ -302,25 +308,25 @@ export default function ManualHourEntry() {
             )}
           </div>
           {showSuggestions && suggestions.length > 0 && !selectedUser && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid #d1d5db', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.1)', zIndex: 100, marginTop: 4, maxHeight: 280, overflowY: 'auto' }}>
+            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background:'var(--card)', border: '1px solid #d1d5db', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.1)', zIndex: 100, marginTop: 4, maxHeight: 280, overflowY: 'auto' }}>
               {suggestions.map(u => (
                 <button key={u.id} onClick={() => handleUserSelect(u)}
                   style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '10px 14px', border: 'none', background: 'none', cursor: 'pointer', borderBottom: '1px solid #f3f4f6', textAlign: 'left' }}
                   onMouseEnter={e => e.currentTarget.style.background = '#f5f3ff'} onMouseLeave={e => e.currentTarget.style.background = 'none'}
                 >
-                  <span style={{ fontWeight: 600, fontSize: 14, color: '#1f2937' }}>{userName(u)}</span>
-                  <span style={{ fontSize: 12, color: '#6b7280' }}>{u.email}</span>
+                  <span style={{ fontWeight: 600, fontSize: 14, color:'var(--text)' }}>{userName(u)}</span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>{u.email}</span>
                 </button>
               ))}
             </div>
           )}
         </div>
         {selectedUser && (
-          <div style={{ marginTop: 12, padding: '10px 16px', background: '#f5f3ff', border: '1px solid #c4b5fd', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ marginTop: 12, padding: '10px 16px', background: 'rgba(124,58,237,0.14)', border: '1px solid #c4b5fd', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 18 }}>👤</span>
             <div>
-              <div style={{ fontWeight: 700, fontSize: 14, color: '#1f2937' }}>{userName(selectedUser)}</div>
-              <div style={{ fontSize: 12, color: '#6b7280' }}>{selectedUser.email}</div>
+              <div style={{ fontWeight: 700, fontSize: 14, color:'var(--text)' }}>{userName(selectedUser)}</div>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{selectedUser.email}</div>
             </div>
           </div>
         )}
@@ -342,7 +348,7 @@ export default function ManualHourEntry() {
               <label>
                 <div style={{ fontSize: 12, color: '#6b7280', fontWeight: 600, marginBottom: 4 }}>DATE *</div>
                 <input type="date" value={pharmDate} onChange={e => setPharmDate(e.target.value)} required
-                  max={new Date().toISOString().slice(0, 10)}
+                  max={toLocalISODate(new Date())}
                   style={{ width: '100%', padding: '8px 10px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14 }} />
               </label>
               <label>
@@ -393,14 +399,14 @@ export default function ManualHourEntry() {
                 const isSelected = selectedCard?.id === card.id
                 return (
                   <div key={card.id} onClick={() => handleCardClick(card)}
-                    style={{ background: isSelected ? '#f5f3ff' : '#fff', border: `2px solid ${isSelected ? '#7c3aed' : '#e5e7eb'}`, borderRadius: 12, padding: 16, cursor: 'pointer', transition: 'all 0.15s', boxShadow: isSelected ? '0 0 0 3px #c4b5fd' : '0 1px 3px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: 10 }}
+                    style={{ background: isSelected ? 'rgba(124,58,237,0.14)' : 'var(--card)', border: `2px solid ${isSelected ? '#7c3aed' : 'var(--border-strong)'}`, borderRadius: 12, padding: 16, cursor: 'pointer', transition: 'all 0.15s', boxShadow: isSelected ? '0 0 0 3px rgba(196,181,253,0.35)' : '0 1px 3px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: 10 }}
                     onMouseEnter={e => { if (!isSelected) { e.currentTarget.style.borderColor = '#a78bfa'; e.currentTarget.style.boxShadow = '0 4px 12px rgba(124,58,237,0.12)' } }}
-                    onMouseLeave={e => { if (!isSelected) { e.currentTarget.style.borderColor = '#e5e7eb'; e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)' } }}
+                    onMouseLeave={e => { if (!isSelected) { e.currentTarget.style.borderColor = ''; e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.08)' } }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                       <div>
                         <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600 }}>DATE</div>
-                        <div style={{ fontSize: 17, fontWeight: 700, color: '#1f2937' }}>
+                        <div style={{ fontSize: 17, fontWeight: 700, color:'var(--text)' }}>
                           {card.date ? new Date(card.date).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : '-'}
                         </div>
                       </div>
@@ -411,7 +417,7 @@ export default function ManualHourEntry() {
                     </div>
                     <div>
                       <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600, marginBottom: 2 }}>ACTIVITE</div>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: '#1f2937' }}>{card.analytic_name || card.ebrigade_activity_name || '-'}</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color:'var(--text)' }}>{card.analytic_name || card.ebrigade_activity_name || '-'}</div>
                       {card.startTime && card.endTime && <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{card.startTime} - {card.endTime}</div>}
                       {resolveCardDurationHours(card) && <div style={{ fontSize: 12, color: '#6b7280' }}>Duree eBrigade : <strong>{resolveCardDurationHours(card)}h</strong></div>}
                     </div>
@@ -445,7 +451,7 @@ export default function ManualHourEntry() {
             </div>
           )}
           {ribStatus === 'pending' && (
-            <div style={{ padding: '10px 16px', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 8, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: '#92400e' }}>
+            <div style={{ padding: '10px 16px', background:'var(--thead-bg)', border: '1px solid #fcd34d', borderRadius: 8, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: '#92400e' }}>
               <span style={{ fontSize: 18 }}>⏳</span> RIB en attente de validation
             </div>
           )}
@@ -455,7 +461,7 @@ export default function ManualHourEntry() {
             </div>
           )}
           {ribStatus === 'none' && (
-            <div style={{ padding: '10px 16px', background: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: 8, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: '#374151' }}>
+            <div style={{ padding: '10px 16px', background:'var(--row-alt)', border: '1px solid #d1d5db', borderRadius: 8, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color:'var(--text-secondary)' }}>
               <span style={{ fontSize: 18 }}>📄</span> Aucun RIB soumis
             </div>
           )}
@@ -489,12 +495,12 @@ export default function ManualHourEntry() {
       >
         <div
           onClick={e => e.stopPropagation()}
-          style={{ width: '100%', maxWidth: 560, background: '#fff', borderRadius: 12, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.15)', overflow: 'auto', maxHeight: '90vh' }}
+          style={{ width: '100%', maxWidth: 560, background:'var(--card)', borderRadius: 12, boxShadow: '0 20px 25px -5px rgba(0,0,0,0.15)', overflow: 'auto', maxHeight: '90vh' }}
         >
           {/* Header */}
           <div style={{ padding: '20px 24px', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
-              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#1f2937' }}>✏️ Déclarer mes heures</h3>
+              <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color:'var(--text)' }}>✏️ Déclarer mes heures</h3>
               <div style={{ marginTop: 4, fontSize: 13, color: '#6b7280' }}>
                 {selectedCard.analytic_name || selectedCard.ebrigade_activity_name || '-'} · {selectedCard.date ? new Date(selectedCard.date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) : '-'}
               </div>
@@ -520,11 +526,11 @@ export default function ManualHourEntry() {
               <div style={{ display: 'grid', gap: 16 }}>
 
                 {/* Heures de travail */}
-                <div style={{ padding: 12, border: '1px solid #e5e7eb', borderRadius: 8, background: '#f9fafb' }}>
+                <div style={{ padding: 12, border: '1px solid #e5e7eb', borderRadius: 8, background:'var(--row-alt)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14, color: '#1f2937' }}>📊 Heures de travail</div>
+                    <div style={{ fontWeight: 700, fontSize: 14, color:'var(--text)' }}>📊 Heures de travail</div>
                     <select value={modalTypeOverride || 'auto'} onChange={e => setModalTypeOverride(e.target.value === 'auto' ? null : e.target.value)}
-                      style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, border: '1px solid #d1d5db', background: '#fff', color: '#374151', cursor: 'pointer' }}>
+                      style={{ fontSize: 12, padding: '3px 8px', borderRadius: 6, border: '1px solid #d1d5db', background:'var(--card)', color:'var(--text-secondary)', cursor: 'pointer' }}>
                       <option value="auto">Auto</option>
                       <option value="garde">Garde</option>
                       <option value="simple">Simple</option>
@@ -609,17 +615,17 @@ export default function ManualHourEntry() {
                 </div>
 
                 {/* Commentaires */}
-                <div style={{ padding: 12, border: '1px solid #e5e7eb', borderRadius: 8, background: '#f9fafb' }}>
+                <div style={{ padding: 12, border: '1px solid #e5e7eb', borderRadius: 8, background:'var(--row-alt)' }}>
                   <label style={{ display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 14, color: '#1f2937' }}>💬 Commentaires</div>
+                    <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 14, color:'var(--text)' }}>💬 Commentaires</div>
                     <textarea name="comments" rows={3} value={formData.comments} onChange={handleFormChange}
                       placeholder="Ajouter un commentaire..."
                       style={{ padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 14, resize: 'vertical', fontFamily: 'inherit' }} />
                   </label>
                 </div>
 
-                {/* Forfait déplacement APS */}
-                {((selectedCard?.pay_type || '').toLowerCase().includes('aps') || (selectedCard?.ebrigade_activity_name || selectedCard?.analytic_name || '').toLowerCase().includes('aps')) && (
+                {/* Forfait déplacement (activé sur l'activité ou APS historique) */}
+                {(!!selectedCard?.enable_travel_allowance) && (
                   <div style={{ padding: 12, border: '1px solid #3b82f6', borderRadius: 8, background: '#eff6ff' }}>
                     <div style={{ fontWeight: 700, marginBottom: 10, fontSize: 14, color: '#1e40af' }}>🚗 Forfait déplacement</div>
                     <select
@@ -637,7 +643,7 @@ export default function ManualHourEntry() {
                         }
                         setFormData(prev => ({ ...prev, travel_zone: zoneValue, expenses: newExpenses }))
                       }}
-                      style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #93c5fd', fontSize: 15, background: '#fff', color: '#1e3a8a', fontWeight: 500 }}
+                      style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #93c5fd', fontSize: 15, background:'var(--card)', color: '#1e3a8a', fontWeight: 500 }}
                     >
                       {APS_TRAVEL_ZONES.map(z => (
                         <option key={z.value} value={z.value}>
@@ -654,7 +660,7 @@ export default function ManualHourEntry() {
                 )}
 
                 {/* Notes de frais */}
-                <div style={{ padding: 12, border: '1px solid #f59e0b', borderRadius: 8, background: '#fffbeb' }}>
+                <div style={{ padding: 12, border: '1px solid #f59e0b', borderRadius: 8, background:'var(--thead-bg)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <div style={{ fontWeight: 700, fontSize: 14, color: '#92400e' }}>🧾 Notes de frais (si applicable)</div>
                     <button
@@ -669,7 +675,7 @@ export default function ManualHourEntry() {
                   )}
 
                   {(formData.expenses || []).map((exp, idx) => exp.is_travel_zone ? null : (
-                    <div key={idx} style={{ padding: 10, background: '#fff', borderRadius: 6, border: '1px solid #fcd34d', marginBottom: 10 }}>
+                    <div key={idx} style={{ padding: 10, background:'var(--card)', borderRadius: 6, border: '1px solid #fcd34d', marginBottom: 10 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                         <div style={{ fontSize: 12, fontWeight: 700, color: '#92400e' }}>Note #{idx + 1}</div>
                         {!exp.is_travel_zone && (
@@ -710,13 +716,13 @@ export default function ManualHourEntry() {
                           <input type="file" accept="image/*,application/pdf" style={{ fontSize: 13 }} onChange={async (e) => {
                             const f = e.target.files && e.target.files[0]
                             if (!f) return
-                            const data = await new Promise((res, rej) => {
-                              const reader = new FileReader()
-                              reader.onload = () => res(reader.result)
-                              reader.onerror = rej
-                              reader.readAsDataURL(f)
-                            })
-                            setFormData(prev => ({ ...prev, expenses: (prev.expenses || []).map((x, i) => i === idx ? { ...x, proof_image: data, proof_name: f.name } : x) }))
+                            try {
+                              const { dataUrl, name } = await readProofAsDataUrl(f)
+                              setFormData(prev => ({ ...prev, expenses: (prev.expenses || []).map((x, i) => i === idx ? { ...x, proof_image: dataUrl, proof_name: name } : x) }))
+                            } catch (err) {
+                              alert(err.message || 'Impossible de lire le fichier')
+                              e.target.value = ''
+                            }
                           }} />
                         )}
                         {Number(exp.amount || 0) > 0 && !exp.proof_image && <div style={{ fontSize: 11, color: '#dc2626', marginTop: 3 }}>Obligatoire si montant renseigné</div>}
@@ -755,7 +761,7 @@ export default function ManualHourEntry() {
               {/* Boutons */}
               <div style={{ display: 'flex', gap: 10, marginTop: 20, justifyContent: 'flex-end' }}>
                 <button type="button" onClick={handleCloseModal} disabled={saving}
-                  style={{ padding: '10px 20px', background: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', color: '#374151' }}>
+                  style={{ padding: '10px 20px', background:'var(--row-alt)', border: '1px solid #d1d5db', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', color:'var(--text-secondary)' }}>
                   Annuler
                 </button>
                 <button type="submit" disabled={saving}

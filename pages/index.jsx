@@ -23,6 +23,10 @@ export default function Home() {
         router.replace('/pharmacien')
         return
       }
+      if (role === 'dispatcheur') {
+        router.replace('/dispatcheur')
+        return
+      }
       if (role) {
         router.replace('/dashboard')
         return

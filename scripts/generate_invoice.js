@@ -22,11 +22,13 @@ async function main(){
     // prepare logo
     let logoDataUri = null
     try{
+      const candInvoice = path.join(process.cwd(), 'public', 'assets', 'logo-invoice.png')
       const candMed = path.join(process.cwd(), 'public', 'assets', 'med team logo.png')
       const candLogo = path.join(process.cwd(), 'public', 'assets', 'logo.png')
       let chosen = null
-      if (fs.existsSync(candMed)) chosen = candMed
+      if (fs.existsSync(candInvoice)) chosen = candInvoice
       else if (fs.existsSync(candLogo)) chosen = candLogo
+      else if (fs.existsSync(candMed)) chosen = candMed
       if (chosen){
         const buf = fs.readFileSync(chosen)
         const ext = (path.extname(chosen) || '').toLowerCase()
@@ -160,8 +162,8 @@ async function main(){
     body{ font-family: 'Helvetica Neue', Arial, Helvetica, sans-serif; color:#111; font-size:12px; margin:28px }
     .header{ display:flex; justify-content:space-between; align-items:flex-start; gap:20px }
     .left-brand{ display:flex; flex-direction:column; gap:8px; align-items:flex-start }
-      .logo-wrap{ width:240px; height:240px; display:flex; align-items:center; justify-content:center; background:transparent; border:none }
-      .logo-wrap img{ max-width:220px; max-height:220px; width:auto; height:auto; border-radius:0; object-fit:contain }
+      .logo-wrap{ display:flex; align-items:flex-start; justify-content:flex-start; margin:0 0 6px -4px }
+      .logo-wrap img{ height:120px; width:auto; max-width:150px; border-radius:0; object-fit:contain; display:block }
       .provider{ line-height:1.05 }
       .provider .name{ font-weight:800; font-size:20px }
       .provider .meta{ color:#444; margin-top:6px }
@@ -187,6 +189,8 @@ async function main(){
       table.items tfoot td{ padding:8px; border:1px solid #ddd; background:#fff }
       .footer{ clear:both; margin-top:40px; font-size:11px; color:#666 }
       .small-muted{ color:#666; font-size:12px }
+      .mandate-notice { margin-top: 14px; padding-top: 10px; border-top: 1px solid #dbe3ef; font-size: 10px; color: #334155; line-height: 1.45 }
+      .mandate-notice .mandate-line { font-weight: 700; color: #1e3a8a; margin-bottom: 2px }
     </style>
   </head>
   <body>
@@ -215,6 +219,7 @@ async function main(){
           <div>Croix-Rouge de Belgique</div>
           <div>Medical Team Bruxelles Capitale</div>
           <div class="small-muted">Rue Rempart des Moines 78, 1000&nbsp;Bruxelles</div>
+          <div>BE0406.729.809</div>
         </div>
       </div>
     </div>
@@ -268,6 +273,11 @@ async function main(){
         </tr>
       </tfoot>
       </table>
+      <div style="margin-top:10px;font-size:10px;color:#444;line-height:1.4">Exemption de TVA : Prestations de soins médicaux ou infirmiers à finalité thérapeutique – Article 44, § 1er, 1°, du Code de la TVA.</div>
+      <div class="mandate-notice">
+        <div class="mandate-line">SIRONA CONSULT SRL | Mandataire de facturation | BCE BE0776.698.596</div>
+        <div>Facture établie par Sirona Consult SRL, en qualité de mandataire, au nom et pour le compte du professionnel de santé identifié ci-dessus.</div>
+      </div>
     </div>
 
     <div class="footer">

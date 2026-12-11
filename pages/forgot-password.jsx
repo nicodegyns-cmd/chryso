@@ -2,6 +2,7 @@ import { useState } from 'react'
 import * as authService from '../services/authService'
 import Link from 'next/link'
 import LogoHeader from '../components/LogoHeader'
+import ThemeToggle from '../components/ThemeToggle'
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
@@ -28,6 +29,9 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="page-root reset-page">
+      <div className="login-theme-slot">
+        <ThemeToggle variant="icon" />
+      </div>
       <div className="reset-card">
         <LogoHeader />
         <h1 style={{marginTop:6}}>Réinitialiser le mot de passe</h1>

@@ -40,6 +40,7 @@ async function createUser({ email, password, role = 'user' }) {
   if (low.includes('infi') || low.includes('infirm')) canonicalRole = 'INFI'
   else if (low.includes('med')) canonicalRole = 'MED'
   else if (low === 'admin') canonicalRole = 'admin'
+  else if (low.includes('dispatch')) canonicalRole = 'dispatcheur'
   else canonicalRole = 'user'
 
   const resQ = await pool.query('INSERT INTO users (email, password_hash, role, is_active, must_complete_profile, accepted_cgu, accepted_privacy, onboarding_status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id', [normalized, hash, canonicalRole, false, true, false, false, 'incomplete'])

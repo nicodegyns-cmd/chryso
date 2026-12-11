@@ -5,8 +5,20 @@ export default async function handler(req, res){
   try{
     if (req.method === 'GET'){
       try {
-        // Try getting all activities with standard columns only
-        const q = await pool.query('SELECT a.id, a.analytic_id, a.pay_type, a.date, a.remuneration_infi, a.remuneration_med, a.created_at FROM activities a ORDER BY a.id DESC')
+        try { await pool.query("ALTER TABLE activities ADD COLUMN IF NOT EXISTS enable_travel_allowance BOOLEAN NOT NULL DEFAULT FALSE") } catch(e) {}
+        // Try getting all activities with rate columns
+        let q
+        try {
+          q = await pool.query(`SELECT a.id, a.analytic_id, a.pay_type, a.date,
+            a.remuneration_infi, a.remuneration_med,
+            a.remuneration_sortie_infi, a.remuneration_sortie_med,
+            a.remuneration_overtime_infi, a.remuneration_overtime_med,
+            a.created_at
+            FROM activities a ORDER BY a.id DESC`)
+        } catch (colErr) {
+          console.log('[api/admin/activities] extended rate columns unavailable, falling back:', colErr.message)
+          q = await pool.query('SELECT a.id, a.analytic_id, a.pay_type, a.date, a.remuneration_infi, a.remuneration_med, a.created_at FROM activities a ORDER BY a.id DESC')
+        }
         const rows = (q && q.rows) ? q.rows : Array.isArray(q) ? q[0] : []
         
         // If there are rows, try to get analytics and add ebrigade_activity_type if it exists
@@ -44,19 +56,26 @@ export default async function handler(req, res){
           
           // Try to get ebrigade_activity_type for each activity
           try {
-            const q3sql = 'SELECT id, ebrigade_activity_type, hour_entry_type FROM activities'
+            const q3sql = 'SELECT id, ebrigade_activity_type, hour_entry_type, enable_travel_allowance FROM activities'
             console.log('[SQL DEBUG] admin/activities types', q3sql, [])
             const q3 = await pool.query(q3sql)
             const activitiesWithTypes = (q3 && q3.rows) ? q3.rows : Array.isArray(q3) ? q3[0] : []
             const typesMap = {}
             if (Array.isArray(activitiesWithTypes)) {
-              activitiesWithTypes.forEach(a => { typesMap[a.id] = { ebrigade_activity_type: a.ebrigade_activity_type, hour_entry_type: a.hour_entry_type } })
+              activitiesWithTypes.forEach(a => {
+                typesMap[a.id] = {
+                  ebrigade_activity_type: a.ebrigade_activity_type,
+                  hour_entry_type: a.hour_entry_type,
+                  enable_travel_allowance: !!a.enable_travel_allowance,
+                }
+              })
             }
             
             result = rows.map(row => ({
               ...row,
               ebrigade_activity_type: typesMap[row.id]?.ebrigade_activity_type || null,
               hour_entry_type: typesMap[row.id]?.hour_entry_type || null,
+              enable_travel_allowance: !!typesMap[row.id]?.enable_travel_allowance,
               ebrigade_analytics: ebrigadeMappings[row.id] || [],
               analytic_name: analyticsMap[row.analytic_id]?.name || null,
               analytic_code: analyticsMap[row.analytic_id]?.code || null
@@ -68,6 +87,7 @@ export default async function handler(req, res){
               ...row,
               ebrigade_activity_type: null,
               hour_entry_type: null,
+              enable_travel_allowance: false,
               ebrigade_analytics: ebrigadeMappings[row.id] || [],
               analytic_name: analyticsMap[row.analytic_id]?.name || null,
               analytic_code: analyticsMap[row.analytic_id]?.code || null
@@ -84,7 +104,7 @@ export default async function handler(req, res){
 
     if (req.method === 'POST'){
       try {
-        const { analytic_id, analytic_name, analytic_code, pay_type, ebrigade_activity_type, hour_entry_type, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, ebrigade_analytics } = req.body || {}
+        const { analytic_id, analytic_name, analytic_code, pay_type, ebrigade_activity_type, hour_entry_type, enable_travel_allowance, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, ebrigade_analytics } = req.body || {}
         if (!analytic_id) return res.status(400).json({ error: 'analytic_id required' })
         
         // Use ebrigade_activity_type if provided, otherwise use pay_type
@@ -121,13 +141,14 @@ export default async function handler(req, res){
         try { await pool.query("ALTER TABLE activities ADD COLUMN IF NOT EXISTS remuneration_overtime_infi NUMERIC(10,2) DEFAULT NULL") } catch(e) {}
         try { await pool.query("ALTER TABLE activities ADD COLUMN IF NOT EXISTS remuneration_overtime_med NUMERIC(10,2) DEFAULT NULL") } catch(e) {}
         try { await pool.query("ALTER TABLE activities ADD COLUMN IF NOT EXISTS hour_entry_type VARCHAR(20) DEFAULT NULL") } catch(e) {}
+        try { await pool.query("ALTER TABLE activities ADD COLUMN IF NOT EXISTS enable_travel_allowance BOOLEAN NOT NULL DEFAULT FALSE") } catch(e) {}
 
         // Try to save with both fields if column exists
         let insertId
         try {
           const insertQ = await pool.query(
-            'INSERT INTO activities (analytic_id, analytic_name, analytic_code, pay_type, ebrigade_activity_type, hour_entry_type, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id',
-            [analytic_id, analytic_name||null, analytic_code||null, typeToSave||null, typeToSave||null, hour_entry_type||null, date||null,
+            'INSERT INTO activities (analytic_id, analytic_name, analytic_code, pay_type, ebrigade_activity_type, hour_entry_type, enable_travel_allowance, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id',
+            [analytic_id, analytic_name||null, analytic_code||null, typeToSave||null, typeToSave||null, hour_entry_type||null, !!enable_travel_allowance, date||null,
               (typeof remuneration_infi !== 'undefined' ? remuneration_infi : null),
               (typeof remuneration_med !== 'undefined' ? remuneration_med : null),
               (typeof remuneration_sortie_infi !== 'undefined' ? remuneration_sortie_infi : null),

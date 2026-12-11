@@ -82,7 +82,7 @@ export default function CreateAnalyticModal({ open, onClose, onCreate, initial, 
             {/* Section: Informations générales */}
             <div style={{borderLeft:'3px solid #8b5cf6',paddingLeft:16}}>
               <label style={{display:'block',marginBottom:12}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>📝 Nom</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>📝 Nom</strong>
                 <input 
                   value={name} 
                   onChange={(e)=>setName(e.target.value)} 
@@ -136,7 +136,7 @@ export default function CreateAnalyticModal({ open, onClose, onCreate, initial, 
             {/* Section: Distribution */}
             <div style={{borderLeft:'3px solid #ec4899',paddingLeft:16}}>
               <label style={{display:'block'}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>📧 Distribution</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>📧 Distribution</strong>
                 <textarea 
                   rows={5} 
                   value={distribution} 
@@ -159,7 +159,7 @@ export default function CreateAnalyticModal({ open, onClose, onCreate, initial, 
               <button 
                 type="button" 
                 onClick={onClose}
-                style={{padding:'10px 20px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
+                style={{padding:'10px 20px',background:'var(--row-alt)',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
                 onMouseEnter={(e) => e.target.style.background = '#e5e7eb'}
                 onMouseLeave={(e) => e.target.style.background = '#f3f4f6'}
               >

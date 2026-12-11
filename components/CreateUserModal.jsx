@@ -43,6 +43,10 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
   const [adresseRue, setAdresseRue] = useState('')
   const [adresseCP, setAdresseCP] = useState('')
   const [adresseVille, setAdresseVille] = useState('')
+  const [pickupNum, setPickupNum] = useState('')
+  const [pickupRue, setPickupRue] = useState('')
+  const [pickupCP, setPickupCP] = useState('')
+  const [pickupVille, setPickupVille] = useState('')
   const [niss, setNiss] = useState('')
   const [bce, setBce] = useState('')
   const [societe, setSociete] = useState('')
@@ -66,6 +70,8 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
   const [error, setError] = useState(null)
   const [resendingEmail, setResendingEmail] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
+  const [sendingReset, setSendingReset] = useState(false)
+  const [resetSent, setResetSent] = useState(false)
   const [linkingEbrigade, setLinkingEbrigade] = useState(false)
   const [ebrigadeLinked, setEbrigadeLinked] = useState(false)
   const [validating, setValidating] = useState(false)
@@ -182,6 +188,11 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
       setAdresseRue(parsedA.adresseRue)
       setAdresseCP(parsedA.adresseCP)
       setAdresseVille(parsedA.adresseVille)
+      const parsedP = parseAdresse(initial.pickup_address || '')
+      setPickupNum(parsedP.adresseNum)
+      setPickupRue(parsedP.adresseRue)
+      setPickupCP(parsedP.adresseCP)
+      setPickupVille(parsedP.adresseVille)
       setNiss(initial.niss || '')
       setBce(initial.bce || '')
       setSociete(initial.company || initial.societe || '')
@@ -208,6 +219,10 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
       setAdresseRue('')
       setAdresseCP('')
       setAdresseVille('')
+      setPickupNum('')
+      setPickupRue('')
+      setPickupCP('')
+      setPickupVille('')
       setNiss('')
       setBce('')
       setSociete('')
@@ -220,6 +235,12 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
   }, [initial])
 
   if (!open) return null
+
+  const showPickup = (Array.isArray(role) ? role : [role]).some((r) => {
+    const v = String(r || '').toUpperCase()
+    return v === 'INFI' || v.includes('INFIRM') || v === 'MED' || v.includes('MEDEC')
+  })
+  const dispatcherOnly = (Array.isArray(role) ? role : [role]).some((r) => String(r || '').toLowerCase().includes('dispatch')) && !showPickup
 
   function submit(e) {
     e.preventDefault()
@@ -235,6 +256,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
       ninami,
       telephone,
       adresse: buildAdresse({ adresseNum, adresseRue, adresseCP, adresseVille }),
+      pickupAdresse: buildAdresse({ adresseNum: pickupNum, adresseRue: pickupRue, adresseCP: pickupCP, adresseVille: pickupVille }) || null,
       niss,
       bce,
       societe,
@@ -288,6 +310,31 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
       alert('Erreur: ' + (err.message || 'Impossible d\'envoyer l\'email'))
     } finally {
       setResendingEmail(false)
+    }
+  }
+
+  async function handleSendPasswordReset() {
+    if (!initial || !initial.id) return
+    const targetEmail = initial.email || email
+    if (!window.confirm(`Envoyer un email de réinitialisation de mot de passe à ${targetEmail || 'cet utilisateur'} ?`)) return
+
+    setSendingReset(true)
+    try {
+      const r = await fetch(`/api/admin/users/${initial.id}/send-password-reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        throw new Error(data.message || data.error || 'Erreur lors de l\'envoi')
+      }
+      setResetSent(true)
+      setTimeout(() => setResetSent(false), 2500)
+      alert(data.message || `Email de réinitialisation envoyé à ${targetEmail}`)
+    } catch (err) {
+      alert('Erreur: ' + (err.message || 'Impossible d\'envoyer l\'email de réinitialisation'))
+    } finally {
+      setSendingReset(false)
     }
   }
 
@@ -411,7 +458,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
             {/* Section: Login */}
             <div style={{borderLeft:'3px solid #667eea',paddingLeft:16}}>
               <label style={{display:'block',marginBottom:12}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>📧 Email (Identifiant)</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>📧 Email (Identifiant)</strong>
                 <input 
                   type="email" 
                   value={email} 
@@ -423,8 +470,9 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
             </div>
 
             {/* Section: Liaison eBrigade */}
+            {!dispatcherOnly && (
             <div style={{borderLeft:'3px solid #10b981',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:12,color:'#1f2937',fontSize:14}}>🔗 Liaison eBrigade</strong>
+              <strong style={{display:'block',marginBottom:12,color:'var(--text)',fontSize:14}}>🔗 Liaison eBrigade</strong>
               
               {/* Show current link if editing existing user */}
               {isEdit && initial && initial.liaison_ebrigade_id && (
@@ -453,7 +501,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                   type="button" 
                   onClick={() => fetchProfiles()} 
                   disabled={searchLoading}
-                  style={{padding:'6px 12px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:6,fontSize:12,cursor:'pointer'}}
+                  style={{padding:'6px 12px',background:'var(--row-alt)',border:'1px solid #d1d5db',borderRadius:6,fontSize:12,cursor:'pointer'}}
                 >
                   {searchLoading ? '⏳ Recherche...' : 'Charger profils'}
                 </button>
@@ -485,7 +533,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                     value={liaisonId === 'none' ? '' : liaisonId}
                     onChange={(e) => handleLiaisonSelect(e.target.value, e.target.selectedOptions[0] && e.target.selectedOptions[0].textContent)}
                     size={Math.min(5, liaisonOptions.length)}
-                    style={{width:'100%',padding:'8px',border:'1px solid #d1d5db',borderRadius:6,fontSize:13,background:'white'}}
+                    style={{width:'100%',padding:'8px',border:'1px solid #d1d5db',borderRadius:6,fontSize:13,background:'var(--card)'}}
                   >
                     <option value="">-- Choisir un profil --</option>
                     {liaisonOptions.map((opt) => (
@@ -495,10 +543,11 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                 </div>
               )}
             </div>
+            )}
 
             {/* Section: Informations personnelles */}
             <div style={{borderLeft:'3px solid #f59e0b',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:12,color:'#1f2937',fontSize:14}}>👤 Informations personnelles</strong>
+              <strong style={{display:'block',marginBottom:12,color:'var(--text)',fontSize:14}}>👤 Informations personnelles</strong>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:12}}>
                 <label style={{display:'block'}}>
                   <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Prénom</small>
@@ -528,6 +577,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                     style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14}}
                   />
                 </label>
+                {!dispatcherOnly && (
                 <label style={{display:'block'}}>
                   <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>N'inami</small>
                   <input 
@@ -536,9 +586,12 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                     style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14}}
                   />
                 </label>
+                )}
               </div>
+              {!dispatcherOnly && (
+              <>
               <div style={{marginTop:12}}>
-                <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Adresse</small>
+                <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Adresse de facturation</small>
                 <div style={{display:'grid',gridTemplateColumns:'80px 1fr 100px 1fr',gap:8}}>
                   <input value={adresseNum} onChange={(e) => setAdresseNum(e.target.value)} placeholder="N°" style={{padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14}} />
                   <input value={adresseRue} onChange={(e) => setAdresseRue(e.target.value)} placeholder="Rue / Avenue..." style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,boxSizing:'border-box'}} />
@@ -546,11 +599,24 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                   <input value={adresseVille} onChange={(e) => setAdresseVille(e.target.value)} placeholder="Localité" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,boxSizing:'border-box'}} />
                 </div>
               </div>
+              <div style={{marginTop:12}}>
+                  <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Adresse de prise en charge</small>
+                  <small style={{display:'block',marginBottom:6,color:'#9ca3af'}}>Le dispatcheur voit cette adresse. Si elle est vide, il voit l’adresse de facturation.</small>
+                  <div style={{display:'grid',gridTemplateColumns:'80px 1fr 100px 1fr',gap:8}}>
+                    <input value={pickupNum} onChange={(e) => setPickupNum(e.target.value)} placeholder="N°" style={{padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14}} />
+                    <input value={pickupRue} onChange={(e) => setPickupRue(e.target.value)} placeholder="Rue / Avenue..." style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,boxSizing:'border-box'}} />
+                    <input value={pickupCP} onChange={(e) => setPickupCP(e.target.value)} placeholder="Code postal" style={{padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14}} />
+                    <input value={pickupVille} onChange={(e) => setPickupVille(e.target.value)} placeholder="Localité" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,boxSizing:'border-box'}} />
+                  </div>
+                </div>
+              </>
+              )}
             </div>
 
             {/* Section: Informations professionnelles */}
+            {!dispatcherOnly && (
             <div style={{borderLeft:'3px solid #8b5cf6',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:12,color:'#1f2937',fontSize:14}}>💼 Informations professionnelles</strong>
+              <strong style={{display:'block',marginBottom:12,color:'var(--text)',fontSize:14}}>💼 Informations professionnelles</strong>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:12}}>
                 <label style={{display:'block'}}>
                   <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Société</small>
@@ -598,12 +664,13 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                 </label>
               </div>
             </div>
+            )}
 
             {/* Section: Rôles */}
             <div style={{borderLeft:'3px solid #ec4899',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:12,color:'#1f2937',fontSize:14}}>🔐 Rôles et permissions</strong>
+              <strong style={{display:'block',marginBottom:12,color:'var(--text)',fontSize:14}}>🔐 Rôles et permissions</strong>
               <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>
-                {['INFI','MED','pharmacien','admin','moderator','comptabilite'].map((r) => (
+                {['INFI','MED','dispatcheur','pharmacien','admin','moderator','comptabilite'].map((r) => (
                   <label key={r} style={{display:'inline-flex',alignItems:'center',gap:8,cursor:'pointer',padding:'8px',borderRadius:6,transition:'background 0.2s',background:'transparent'}}>
                     <input
                       type="checkbox"
@@ -624,7 +691,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                       }}
                       style={{width:18,height:18,cursor:'pointer'}}
                     />
-                    <span style={{fontSize:13,color:'#374151'}}>{r === 'comptabilite' ? '💰 Comptabilité' : r === 'pharmacien' ? '💊 Pharmacien' : r}</span>
+                    <span style={{fontSize:13,color:'var(--text-secondary)'}}>{r === 'comptabilite' ? '💰 Comptabilité' : r === 'pharmacien' ? '💊 Pharmacien' : r === 'dispatcheur' ? '📡 Dispatcheur' : r}</span>
                   </label>
                 ))}
               </div>
@@ -633,7 +700,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
             {/* Section: Analytiques modérateur (visible seulement si rôle moderator coché) */}
             {(Array.isArray(role) ? role.includes('moderator') : role === 'moderator') && (
               <div style={{borderLeft:'3px solid #0ea5e9',paddingLeft:16}}>
-                <strong style={{display:'block',marginBottom:8,color:'#1f2937',fontSize:14}}>📊 Analytiques assignées au modérateur</strong>
+                <strong style={{display:'block',marginBottom:8,color:'var(--text)',fontSize:14}}>📊 Analytiques assignées au modérateur</strong>
                 <small style={{display:'block',marginBottom:10,color:'#6b7280',fontSize:12}}>
                   Sélectionnez les analytiques locales dont ce modérateur gérera les demandes. Si aucune n'est sélectionnée, il verra toutes les demandes.
                 </small>
@@ -654,7 +721,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                             }}
                             style={{width:16,height:16,cursor:'pointer'}}
                           />
-                          <span style={{fontSize:13,color:'#1f2937',fontWeight: checked ? 600 : 400}}>
+                          <span style={{fontSize:13,color:'var(--text)',fontWeight: checked ? 600 : 400}}>
                             {a.name}{a.code ? <span style={{color:'#6b7280',fontWeight:400}}> ({a.code})</span> : ''}
                           </span>
                         </label>
@@ -674,7 +741,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
             {/* Section: Analytique Pharmacien (visible seulement si rôle pharmacien coché) */}
             {(Array.isArray(role) ? role.includes('pharmacien') : role === 'pharmacien') && (
               <div style={{borderLeft:'3px solid #a855f7',paddingLeft:16}}>
-                <strong style={{display:'block',marginBottom:8,color:'#1f2937',fontSize:14}}>💊 Analytique du pharmacien</strong>
+                <strong style={{display:'block',marginBottom:8,color:'var(--text)',fontSize:14}}>💊 Analytique du pharmacien</strong>
                 <small style={{display:'block',marginBottom:10,color:'#6b7280',fontSize:12}}>
                   Sélectionnez l'analytique rattachée à ce pharmacien. Elle sera automatiquement utilisée sur les factures forfaitaires.
                 </small>
@@ -700,7 +767,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
 
             {/* Section: Accès statistiques */}
             <div style={{borderLeft:'3px solid #8b5cf6',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:8,color:'#1f2937',fontSize:14}}>📈 Accès statistiques</strong>
+              <strong style={{display:'block',marginBottom:8,color:'var(--text)',fontSize:14}}>📈 Accès statistiques</strong>
               <label style={{display:'inline-flex',alignItems:'center',gap:10,cursor:'pointer',padding:'8px 12px',borderRadius:6,background: canViewStatistics ? '#f5f3ff' : 'transparent',border: canViewStatistics ? '1px solid #c4b5fd' : '1px solid #e5e7eb',transition:'all 0.15s'}}>
                 <input
                   type="checkbox"
@@ -708,7 +775,7 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
                   onChange={(e) => setCanViewStatistics(e.target.checked)}
                   style={{width:18,height:18,cursor:'pointer'}}
                 />
-                <span style={{fontSize:13,color:'#374151'}}>
+                <span style={{fontSize:13,color:'var(--text-secondary)'}}>
                   Autoriser l'accès à la page des statistiques
                   <span style={{display:'block',fontSize:11,color:'#6b7280',fontWeight:400}}>Permet à cet utilisateur de consulter les statistiques et graphiques</span>
                 </span>
@@ -722,25 +789,36 @@ export default function CreateUserModal({ open, onClose, onCreate, initial }) {
             )}
 
             {/* Actions */}
-            <div style={{display:'flex',gap:12,justifyContent:'flex-end',paddingTop:12,borderTop:'1px solid #e5e7eb'}}>
+            <div style={{display:'flex',gap:12,justifyContent:'flex-end',flexWrap:'wrap',paddingTop:12,borderTop:'1px solid #e5e7eb'}}>
               {isEdit && (
-                <button 
-                  type="button" 
-                  onClick={handleResendWelcomeEmail}
-                  disabled={resendingEmail}
-                  title="Renvoyer l'email de bienvenue avec un nouveau mot de passe temporaire"
-                  style={{padding:'10px 20px',background:emailSent ? '#10b981' : '#f0f9ff',border:'1px solid ' + (emailSent ? '#10b981' : '#7dd3fc'),borderRadius:6,fontSize:14,fontWeight:600,cursor:resendingEmail ? 'not-allowed' : 'pointer',transition:'all 0.2s',color: emailSent ? 'white' : '#0369a1'}}
-                  onMouseEnter={(e) => !resendingEmail && !emailSent && (e.target.style.background = '#e0f2fe')}
-                  onMouseLeave={(e) => !resendingEmail && !emailSent && (e.target.style.background = '#f0f9ff')}
-                >
-                  {emailSent ? '✅ Email envoyé' : (resendingEmail ? '⏳ Envoi...' : '📧 Renvoyer email')}
-                </button>
+                <>
+                  <button 
+                    type="button" 
+                    onClick={handleSendPasswordReset}
+                    disabled={sendingReset || resendingEmail}
+                    title="Envoyer un lien de réinitialisation de mot de passe (valable 24h)"
+                    style={{padding:'10px 16px',background:resetSent ? '#10b981' : '#fff7ed',border:'1px solid ' + (resetSent ? '#10b981' : '#fdba74'),borderRadius:6,fontSize:14,fontWeight:600,cursor:(sendingReset || resendingEmail) ? 'not-allowed' : 'pointer',transition:'all 0.2s',color: resetSent ? 'white' : '#c2410c',marginRight:'auto'}}
+                  >
+                    {resetSent ? '✅ Lien envoyé' : (sendingReset ? '⏳ Envoi...' : '🔑 Reset mot de passe')}
+                  </button>
+                  <button 
+                    type="button" 
+                    onClick={handleResendWelcomeEmail}
+                    disabled={resendingEmail || sendingReset}
+                    title="Renvoyer l'email de bienvenue avec un nouveau mot de passe temporaire"
+                    style={{padding:'10px 20px',background:emailSent ? '#10b981' : '#f0f9ff',border:'1px solid ' + (emailSent ? '#10b981' : '#7dd3fc'),borderRadius:6,fontSize:14,fontWeight:600,cursor:(resendingEmail || sendingReset) ? 'not-allowed' : 'pointer',transition:'all 0.2s',color: emailSent ? 'white' : '#0369a1'}}
+                    onMouseEnter={(e) => !resendingEmail && !emailSent && (e.target.style.background = '#e0f2fe')}
+                    onMouseLeave={(e) => !resendingEmail && !emailSent && (e.target.style.background = '#f0f9ff')}
+                  >
+                    {emailSent ? '✅ Email envoyé' : (resendingEmail ? '⏳ Envoi...' : '📧 Renvoyer email')}
+                  </button>
+                </>
               )}
               <button 
                 type="button" 
                 onClick={onClose} 
                 disabled={loading}
-                style={{padding:'10px 20px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
+                style={{padding:'10px 20px',background:'var(--row-alt)',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
                 onMouseEnter={(e) => !loading && (e.target.style.background = '#e5e7eb')}
                 onMouseLeave={(e) => !loading && (e.target.style.background = '#f3f4f6')}
               >

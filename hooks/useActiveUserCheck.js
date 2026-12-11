@@ -1,3 +1,5 @@
+import React from 'react'
+
 /**
  * Hook to check if user is active, redirect to pending page if not
  */
@@ -15,11 +17,14 @@ export function useActiveUserCheck() {
       }
 
       try {
-        const res = await fetch('/api/admin/users')
+        const res = await fetch('/api/user/me')
+        if (!res.ok) {
+          if (typeof window !== 'undefined') window.location.href = '/login'
+          return
+        }
         const data = await res.json()
-        const list = data.users || []
-        const me = list.find((u) => (u.email || '').toLowerCase() === email.toLowerCase())
-        
+        const me = data.user
+
         if (!me) {
           if (typeof window !== 'undefined') window.location.href = '/login'
           return

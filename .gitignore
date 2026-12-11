@@ -33,6 +33,7 @@ Thumbs.db
 
 # Application
 chrys.code-workspace
+.data/
 .next/
 public/exports/**/*
 !public/exports/.gitkeep
@@ -40,6 +41,9 @@ public/exports/**/*
 # Database backups
 *.sql.bak
 *.sql.backup
+
+# Secrets locaux (clé AbuseIPDB, etc.)
+private/
 
 # Misc
 Nouveau Document texte.txt

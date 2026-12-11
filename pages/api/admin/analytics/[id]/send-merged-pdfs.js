@@ -150,6 +150,16 @@ export default async function handler(req, res) {
         }
 
         await transporter.sendMail(mailOptions)
+        try {
+          const { scheduleEmailNotification } = require('../../../../../services/appNotifications')
+          scheduleEmailNotification({
+            to: mailOptions.to,
+            subject: mailOptions.subject,
+            html: mailOptions.html,
+          })
+        } catch (mirrorErr) {
+          console.warn('[send-merged-pdfs] copie application ignorée:', mirrorErr.message)
+        }
       } catch (emailErr) {
         console.error('[send-merged-pdfs] Email send error:', emailErr.message)
         sendStatus = 'partial'

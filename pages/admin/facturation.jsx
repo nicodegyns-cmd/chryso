@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import AdminHeader from '../../components/AdminHeader'
 import AdminSidebar from '../../components/AdminSidebar'
+import { parseDecimal, formatDecimalInput, sanitizeDecimalTyping } from '../../lib/parseDecimal'
+import { openAuthenticatedUrl } from '../../hooks/useAuthenticatedBlobUrl'
 
 export default function FacturationPage() {
   const router = useRouter()
@@ -26,7 +28,25 @@ export default function FacturationPage() {
   const [correctionSelectedPrestation, setCorrectionSelectedPrestation] = useState(null)
   const [correctionAmount, setCorrectionAmount] = useState('')
   const [correctionReason, setCorrectionReason] = useState('')
+  const [correctionRemuneration, setCorrectionRemuneration] = useState('')
+  const [correctionGardeHours, setCorrectionGardeHours] = useState('')
+  const [correctionSortieHours, setCorrectionSortieHours] = useState('')
+  const [correctionOvertimeHours, setCorrectionOvertimeHours] = useState('')
+  const [correctionAdjustmentType, setCorrectionAdjustmentType] = useState('complement')
   const [correctionSubmitting, setCorrectionSubmitting] = useState(false)
+
+  // Corrections en cours (avoirs / compléments en attente de facturation)
+  const [pendingCorrectionsOpen, setPendingCorrectionsOpen] = useState(false)
+  const [pendingCorrections, setPendingCorrections] = useState([])
+  const [pendingCorrectionsLoading, setPendingCorrectionsLoading] = useState(false)
+  const [pendingCorrectionsCount, setPendingCorrectionsCount] = useState(0)
+  const [editingCorrectionId, setEditingCorrectionId] = useState(null)
+  const [editCorrectionAmount, setEditCorrectionAmount] = useState('')
+  const [editCorrectionReason, setEditCorrectionReason] = useState('')
+  const [editCorrectionType, setEditCorrectionType] = useState('complement')
+  const [correctionSavingId, setCorrectionSavingId] = useState(null)
+  const [correctionDeletingId, setCorrectionDeletingId] = useState(null)
+  const [correctionNotifyingId, setCorrectionNotifyingId] = useState(null)
 
   // Send individual invoice by email
   const [sendInvOpen, setSendInvOpen] = useState(false)
@@ -35,6 +55,7 @@ export default function FacturationPage() {
   const [sendInvSubject, setSendInvSubject] = useState('')
   const [sendInvSending, setSendInvSending] = useState(false)
   const [sendInvSavedEmails, setSendInvSavedEmails] = useState([])
+  const [repairingInvoiceId, setRepairingInvoiceId] = useState(null)
 
   // Manual invoice modal
   const [manualInvoiceOpen, setManualInvoiceOpen] = useState(false)
@@ -60,6 +81,172 @@ export default function FacturationPage() {
     forfait_amount: '',
   })
 
+  async function fetchPendingCorrectionsCount() {
+    try {
+      const res = await fetch('/api/comptabilite/avoirs?pending=1')
+      const data = await res.json()
+      const list = data.avoirs || []
+      setPendingCorrectionsCount(list.length)
+    } catch (e) {
+      setPendingCorrectionsCount(0)
+    }
+  }
+
+  async function openPendingCorrectionsModal() {
+    setPendingCorrectionsOpen(true)
+    setPendingCorrectionsLoading(true)
+    try {
+      const res = await fetch('/api/comptabilite/avoirs?pending=1')
+      const data = await res.json()
+      setPendingCorrections(data.avoirs || [])
+      setPendingCorrectionsCount((data.avoirs || []).length)
+    } catch (e) {
+      console.error('Erreur chargement corrections en cours:', e.message)
+      setPendingCorrections([])
+    } finally {
+      setPendingCorrectionsLoading(false)
+    }
+  }
+
+  function formatCorrectionAmount(row) {
+    const n = Number(row.amount || 0)
+    const abs = Math.abs(n).toFixed(2).replace('.', ',')
+    if (row.adjustment_type === 'complement' || row.pay_type === 'REGULARISATION') return `+${abs} €`
+    return `-${abs} €`
+  }
+
+  function startEditCorrection(row) {
+    setEditingCorrectionId(row.id)
+    setEditCorrectionAmount(formatDecimalInput(Math.abs(Number(row.amount || 0))))
+    setEditCorrectionReason(String(row.reason || ''))
+    setEditCorrectionType(row.adjustment_type === 'complement' || row.pay_type === 'REGULARISATION' ? 'complement' : 'avoir')
+  }
+
+  function cancelEditCorrection() {
+    setEditingCorrectionId(null)
+    setEditCorrectionAmount('')
+    setEditCorrectionReason('')
+    setEditCorrectionType('complement')
+  }
+
+  async function reloadPendingCorrections() {
+    const res = await fetch('/api/comptabilite/avoirs?pending=1')
+    const data = await res.json()
+    setPendingCorrections(data.avoirs || [])
+    setPendingCorrectionsCount((data.avoirs || []).length)
+  }
+
+  async function saveEditCorrection(id) {
+    const amount = parseDecimal(editCorrectionAmount)
+    if (amount === null || amount <= 0) { alert('Montant invalide'); return }
+    if (!editCorrectionReason.trim()) { alert('Le motif est obligatoire'); return }
+    const label = editCorrectionType === 'complement' ? 'complément' : 'avoir'
+    const signedLabel = `${editCorrectionType === 'complement' ? '+' : '-'}${amount.toFixed(2).replace('.', ',')} €`
+    if (!confirm(`Confirmer l'enregistrement de ce ${label} pour ${signedLabel} ?`)) return
+    setCorrectionSavingId(id)
+    try {
+      const res = await fetch(`/api/comptabilite/correction/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount,
+          reason: editCorrectionReason.trim(),
+          adjustment_type: editCorrectionType,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erreur serveur')
+      cancelEditCorrection()
+      await reloadPendingCorrections()
+    } catch (e) {
+      alert('❌ ' + e.message)
+    } finally {
+      setCorrectionSavingId(null)
+    }
+  }
+
+  async function deleteCorrection(row) {
+    if (!confirm(`Supprimer cette correction (#${row.id}) ?`)) return
+    setCorrectionDeletingId(row.id)
+    try {
+      const res = await fetch(`/api/comptabilite/correction/${row.id}`, { method: 'DELETE' })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erreur serveur')
+      if (editingCorrectionId === row.id) cancelEditCorrection()
+      await reloadPendingCorrections()
+    } catch (e) {
+      alert('❌ ' + e.message)
+    } finally {
+      setCorrectionDeletingId(null)
+    }
+  }
+
+  async function notifyCorrectionUser(row) {
+    const already = !!row.correction_notified_at
+    const label = already ? 'Renvoyer la notification à' : 'Notifier'
+    if (!confirm(`${label} ${row.first_name || ''} ${row.last_name || ''} (${row.email || 'sans email'}) ?`)) return
+    if (!row.email) { alert('Cet utilisateur n\'a pas d\'adresse email'); return }
+    setCorrectionNotifyingId(row.id)
+    try {
+      const res = await fetch(`/api/comptabilite/correction/${row.id}/notify`, { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erreur serveur')
+      await reloadPendingCorrections()
+      alert(`✅ ${data.message || 'Notification envoyée'}`)
+    } catch (e) {
+      alert('❌ ' + e.message)
+    } finally {
+      setCorrectionNotifyingId(null)
+    }
+  }
+
+  function parseDec(v) {
+    return parseDecimal(v)
+  }
+
+  function fillCorrectionFromPrestation(p) {
+    setCorrectionSelectedPrestation(p)
+    const stored = parseFloat(p.remuneration_infi || p.remuneration_med || p.remuneration || 0)
+    setCorrectionRemuneration(stored > 0 ? String(stored) : '')
+    setCorrectionGardeHours(p.garde_hours != null && p.garde_hours !== '' ? String(p.garde_hours) : '')
+    setCorrectionSortieHours(p.sortie_hours != null && p.sortie_hours !== '' ? String(p.sortie_hours) : '')
+    setCorrectionOvertimeHours(p.overtime_hours != null && p.overtime_hours !== '' ? String(p.overtime_hours) : '')
+    setCorrectionReason(`Correction facture ${p.invoice_number || '#' + p.id}`)
+    setCorrectionAmount(stored > 0 ? String(stored) : '')
+  }
+
+  async function submitCorrectionManual() {
+    if (!correctionSelectedPrestation) return
+    const remu = parseDec(correctionRemuneration)
+    if (remu === null || remu < 0) { alert('Montant total invalide'); return }
+    if (!correctionReason.trim()) { alert('La raison est obligatoire'); return }
+    setCorrectionSubmitting(true)
+    try {
+      const res = await fetch('/api/comptabilite/correct-prestation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prestation_id: correctionSelectedPrestation.id,
+          remuneration: remu,
+          garde_hours: parseDec(correctionGardeHours),
+          sortie_hours: parseDec(correctionSortieHours),
+          overtime_hours: parseDec(correctionOvertimeHours),
+          reason: correctionReason,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erreur serveur')
+      alert(`✅ Correction enregistrée. Elle sera prise en compte à la prochaine extraction de facturation.`)
+      resetCorrectionWizard()
+      fetchInvoices()
+      fetchPendingCorrectionsCount()
+    } catch (e) {
+      alert('❌ Erreur : ' + e.message)
+    } finally {
+      setCorrectionSubmitting(false)
+    }
+  }
+
   function resetCorrectionWizard() {
     setCorrectionWizardOpen(false)
     setCorrectionStep(1)
@@ -69,6 +256,11 @@ export default function FacturationPage() {
     setCorrectionSelectedPrestation(null)
     setCorrectionAmount('')
     setCorrectionReason('')
+    setCorrectionRemuneration('')
+    setCorrectionGardeHours('')
+    setCorrectionSortieHours('')
+    setCorrectionOvertimeHours('')
+    setCorrectionAdjustmentType('complement')
   }
 
   async function openCorrectionWizard() {
@@ -79,6 +271,11 @@ export default function FacturationPage() {
     setCorrectionSelectedPrestation(null)
     setCorrectionAmount('')
     setCorrectionReason('')
+    setCorrectionRemuneration('')
+    setCorrectionGardeHours('')
+    setCorrectionSortieHours('')
+    setCorrectionOvertimeHours('')
+    setCorrectionAdjustmentType('complement')
     setCorrectionLoadingData(true)
     try {
       const res = await fetch('/api/comptabilite/prestations?status=all')
@@ -97,20 +294,30 @@ export default function FacturationPage() {
 
   async function submitCorrectionAvoir() {
     if (!correctionSelectedPrestation) return
-    if (!correctionAmount || Number(correctionAmount) <= 0) { alert('Montant invalide'); return }
+    const amount = parseDec(correctionAmount)
+    if (!correctionAmount || amount === null || amount <= 0) { alert('Montant invalide'); return }
     if (!correctionReason.trim()) { alert('La raison est obligatoire'); return }
+    const label = correctionAdjustmentType === 'complement' ? 'complément' : 'avoir'
+    const signedLabel = `${correctionAdjustmentType === 'complement' ? '+' : '-'}${amount.toFixed(2).replace('.', ',')} €`
+    if (!confirm(`Confirmer la création de ce ${label} pour ${signedLabel} ?`)) return
     setCorrectionSubmitting(true)
     try {
       const res = await fetch('/api/comptabilite/create-avoir', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prestation_id: correctionSelectedPrestation.id, amount: Number(correctionAmount), reason: correctionReason })
+        body: JSON.stringify({
+          prestation_id: correctionSelectedPrestation.id,
+          amount,
+          reason: correctionReason,
+          adjustment_type: correctionAdjustmentType,
+        })
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Erreur serveur')
       alert(`✅ ${data.message}`)
       resetCorrectionWizard()
       fetchInvoices()
+      fetchPendingCorrectionsCount()
     } catch (e) {
       alert('❌ Erreur : ' + e.message)
     } finally {
@@ -305,6 +512,35 @@ export default function FacturationPage() {
     setSendInvOpen(true)
   }
 
+  async function repairInvoicePdf(inv) {
+    const ids = Array.isArray(inv.prestation_ids) && inv.prestation_ids.length > 0
+      ? inv.prestation_ids
+      : (inv.id ? [inv.id] : [])
+    if (ids.length === 0) return alert('Impossible d\'identifier les prestations de cette facture')
+    if (!inv.invoice_number) return alert('Cette facture n\'a pas de numéro — régénération impossible')
+    if (!confirm(`Régénérer le PDF individuel pour la facture ${inv.invoice_number} ?`)) return
+
+    setRepairingInvoiceId(inv.id)
+    try {
+      const res = await fetch('/api/comptabilite/export-single-invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prestation_ids: ids,
+          existing_invoice_number: inv.invoice_number,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Erreur lors de la régénération')
+      alert(`✅ PDF régénéré pour la facture ${inv.invoice_number}`)
+      fetchInvoices()
+    } catch (err) {
+      alert('❌ Erreur : ' + err.message)
+    } finally {
+      setRepairingInvoiceId(null)
+    }
+  }
+
   async function sendInvoiceEmail() {
     if (!sendInvPrestation) return
     const emailList = sendInvEmailTo.split(';').map(e => e.trim()).filter(Boolean)
@@ -339,6 +575,7 @@ export default function FacturationPage() {
   // Fetch invoices on component mount
   useEffect(() => {
     fetchInvoices()
+    fetchPendingCorrectionsCount()
     async function loadAnalytics() {
       try {
         const r = await fetch('/api/analytics')
@@ -403,7 +640,7 @@ export default function FacturationPage() {
           {/* Header Section */}
           <div style={{marginBottom: 32, display:'flex', justifyContent:'space-between', alignItems:'flex-start'}}>
             <div>
-              <h1 style={{fontSize: 28, fontWeight: 700, color: '#111827', marginBottom: 8}}>
+              <h1 style={{fontSize: 28, fontWeight: 700, color:'var(--text)', marginBottom: 8}}>
                 💰 Gestion de la Facturation
               </h1>
               <p style={{color: '#6b7280', fontSize: 14}}>
@@ -427,6 +664,37 @@ export default function FacturationPage() {
                 }}
               >
                 📅 Générer par période
+              </button>
+              <button
+                onClick={openPendingCorrectionsModal}
+                style={{
+                  padding: '12px 22px',
+                  background: pendingCorrectionsCount > 0 ? '#0366d6' : '#6b7280',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  boxShadow: pendingCorrectionsCount > 0 ? '0 2px 6px rgba(3,102,214,0.3)' : '0 2px 6px rgba(107,114,128,0.25)',
+                  whiteSpace: 'nowrap',
+                  position: 'relative',
+                }}
+              >
+                📋 Corrections en cours
+                {pendingCorrectionsCount > 0 && (
+                  <span style={{
+                    marginLeft: 8,
+                    background:'var(--card)',
+                    color: '#0366d6',
+                    borderRadius: 999,
+                    padding: '2px 8px',
+                    fontSize: 12,
+                    fontWeight: 800,
+                  }}>
+                    {pendingCorrectionsCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={openCorrectionWizard}
@@ -501,7 +769,7 @@ export default function FacturationPage() {
 
           {/* Filters Section */}
           <div style={{
-            background: 'white',
+            background:'var(--card)',
             borderRadius: 8,
             padding: 20,
             marginBottom: 24,
@@ -511,7 +779,7 @@ export default function FacturationPage() {
             <div style={{display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16}}>
               {/* Search */}
               <div>
-                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#374151'}}>
+                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color:'var(--text-secondary)'}}>
                   🔍 Rechercher
                 </label>
                 <input 
@@ -531,7 +799,7 @@ export default function FacturationPage() {
 
               {/* Status Filter */}
               <div>
-                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#374151'}}>
+                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color:'var(--text-secondary)'}}>
                   📋 Statut
                 </label>
                 <select 
@@ -543,7 +811,7 @@ export default function FacturationPage() {
                     border: '1px solid #d1d5db',
                     borderRadius: 6,
                     fontSize: 14,
-                    background: 'white'
+                    background:'var(--card)'
                   }}
                 >
                   <option value="tous">Tous les statuts</option>
@@ -556,22 +824,22 @@ export default function FacturationPage() {
 
               {/* Analytic Filter */}
               <div>
-                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#374151'}}>
+                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color:'var(--text-secondary)'}}>
                   📊 Analytique
                 </label>
-                <select value={analyticFilter} onChange={e => setAnalyticFilter(e.target.value)} style={{width: '100%', padding: '10px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14, background: 'white'}}>
+                <select value={analyticFilter} onChange={e => setAnalyticFilter(e.target.value)} style={{width: '100%', padding: '10px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14, background:'var(--card)'}}>
                   <option value="">Tous analytiques</option>
                   {analytics.map(a => <option key={a.id} value={String(a.id)}>{a.name}</option>)}
                 </select>
               </div>
               {/* Date From */}
               <div>
-                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#374151'}}>📅 Du</label>
+                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color:'var(--text-secondary)'}}>📅 Du</label>
                 <input type="date" value={filterDateFrom} onChange={e => setFilterDateFrom(e.target.value)} style={{width: '100%', padding: '10px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14}} />
               </div>
               {/* Date To */}
               <div>
-                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#374151'}}>Au</label>
+                <label style={{display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6, color:'var(--text-secondary)'}}>Au</label>
                 <input type="date" value={filterDateTo} onChange={e => setFilterDateTo(e.target.value)} style={{width: '100%', padding: '10px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14}} />
               </div>
             </div>
@@ -579,7 +847,7 @@ export default function FacturationPage() {
 
           {/* Invoices Table */}
           <div style={{
-            background: 'white',
+            background:'var(--card)',
             borderRadius: 8,
             border: '1px solid #e5e7eb',
             boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
@@ -602,14 +870,14 @@ export default function FacturationPage() {
               <div style={{overflowX: 'auto'}}>
                 <table style={{width: '100%', borderCollapse: 'collapse'}}>
                   <thead>
-                    <tr style={{background: '#f3f4f6', borderBottom: '2px solid #e5e7eb'}}>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>N° Facture</th>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>Analytique</th>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>Client</th>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>Montant</th>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>Date</th>
-                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color: '#374151'}}>Statut</th>
-                      <th style={{padding: 12, textAlign: 'center', fontSize: 13, fontWeight: 600, color: '#374151'}}>Actions</th>
+                    <tr style={{background:'var(--row-alt)', borderBottom: '2px solid #e5e7eb'}}>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>N° Facture</th>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Analytique</th>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Client</th>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Montant</th>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Date</th>
+                      <th style={{padding: 12, textAlign: 'left', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Statut</th>
+                      <th style={{padding: 12, textAlign: 'center', fontSize: 13, fontWeight: 600, color:'var(--text-secondary)'}}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -623,34 +891,57 @@ export default function FacturationPage() {
                       const createdDisplay = createdDate && !isNaN(createdDate.getTime()) ? createdDate.toLocaleDateString('fr-FR') : '—';
                       const status = inv.status || '—';
 
+                      const isArchive = inv.source === 'disk_archive'
+                      const rowKey = inv.invoice_number || inv.id || idx
+
                       return (
-                        <tr key={inv.id || idx} style={{borderBottom: '1px solid #e5e7eb', transition: 'background 0.2s'}}>
-                          <td style={{padding: 12, fontSize: 13, fontWeight: 600, color: '#1f2937'}}>{displayInvoiceNumber}</td>
-                          <td style={{padding: 12, fontSize: 13, color: '#374151'}}>{inv.analytic_name || '—'}</td>
-                          <td style={{padding: 12, fontSize: 13, color: '#374151'}}>
+                        <tr key={rowKey} style={{borderBottom: '1px solid #e5e7eb', transition: 'background 0.2s', background: isArchive ? '#fffbeb' : undefined}}>
+                          <td style={{padding: 12, fontSize: 13, fontWeight: 600, color:'var(--text)'}}>
+                            {displayInvoiceNumber}
+                            {isArchive && <span style={{marginLeft:6,fontSize:10,fontWeight:600,color:'#92400e',background:'#fef3c7',padding:'2px 6px',borderRadius:4}}>Archive</span>}
+                          </td>
+                          <td style={{padding: 12, fontSize: 13, color:'var(--text-secondary)'}}>{inv.analytic_name || '—'}</td>
+                          <td style={{padding: 12, fontSize: 13, color:'var(--text-secondary)'}}>
                             <div style={{fontWeight: 500}}>{displayName}</div>
                           </td>
-                          <td style={{padding: 12, fontSize: 13, fontWeight: 600, color: '#1f2937'}}>{amountDisplay}</td>
-                          <td style={{padding: 12, fontSize: 13, color: '#374151'}}>{createdDisplay}</td>
+                          <td style={{padding: 12, fontSize: 13, fontWeight: 600, color:'var(--text)'}}>{amountDisplay}</td>
+                          <td style={{padding: 12, fontSize: 13, color:'var(--text-secondary)'}}>{createdDisplay}</td>
                           <td style={{padding: 12, fontSize: 13}}><StatusBadge status={status} /></td>
                           <td style={{padding: 12, textAlign: 'center', fontSize: 12}}>
                             <div style={{display: 'flex', gap: 6, justifyContent: 'center'}}>
                               {inv.pdf_url ? (
                                 <>
-                                  <a href={inv.pdf_url} target="_blank" rel="noreferrer" style={{padding:'6px 10px',background:'#3b82f6',color:'#fff',borderRadius:4,textDecoration:'none',fontSize:11,fontWeight:600}}>Voir</a>
-                                  <a href={inv.pdf_url} download style={{padding:'6px 10px',background:'#6b7280',color:'#fff',borderRadius:4,textDecoration:'none',fontSize:11,fontWeight:600}}>Télécharger</a>
+                                  <button type="button" onClick={async () => {
+                                    try { await openAuthenticatedUrl(inv.pdf_url) }
+                                    catch (e) { alert(e.message || 'Impossible d\'ouvrir le PDF') }
+                                  }} style={{padding:'6px 10px',background:'#3b82f6',color:'#fff',borderRadius:4,border:'none',cursor:'pointer',fontSize:11,fontWeight:600}}>Voir</button>
+                                  <button type="button" onClick={async () => {
+                                    try { await openAuthenticatedUrl(inv.pdf_url, { download: true, filename: 'facture.pdf' }) }
+                                    catch (e) { alert(e.message || 'Impossible de télécharger le PDF') }
+                                  }} style={{padding:'6px 10px',background:'#6b7280',color:'#fff',borderRadius:4,border:'none',cursor:'pointer',fontSize:11,fontWeight:600}}>Télécharger</button>
                                   <button
-                                    onClick={() => inv.id && openSendInvoice(inv)}
-                                    title="Envoyer par email"
+                                    onClick={() => inv.id && !isArchive && openSendInvoice(inv)}
+                                    disabled={isArchive}
+                                    title={isArchive ? 'Archive PDF' : 'Envoyer par email'}
                                     style={{padding:'6px 10px',background:'#059669',color:'#fff',border:'none',borderRadius:4,cursor:inv.id?'pointer':'not-allowed',fontSize:11,fontWeight:600}}
                                     onMouseEnter={e => { if (inv.id) e.currentTarget.style.background='#047857' }}
                                     onMouseLeave={e => { if (inv.id) e.currentTarget.style.background='#059669' }}
                                   >✉️ Envoyer</button>
                                 </>
-                              ) : <span style={{color:'#9ca3af',fontSize:11}}>Pas de PDF</span>}
+                              ) : (
+                                <button
+                                  onClick={() => inv.id && repairInvoicePdf(inv)}
+                                  disabled={repairingInvoiceId === inv.id}
+                                  title="Régénérer le PDF individuel"
+                                  style={{padding:'6px 10px',background:repairingInvoiceId===inv.id?'#fde68a':'#f59e0b',color:'#fff',border:'none',borderRadius:4,cursor:repairingInvoiceId===inv.id?'default':'pointer',fontSize:11,fontWeight:600}}
+                                >
+                                  {repairingInvoiceId === inv.id ? '⏳...' : '🔄 Régénérer PDF'}
+                                </button>
+                              )}
                               <button
-                                onClick={() => inv.id && setEditingInvoice(inv.id)}
-                                title="Éditer"
+                                onClick={() => inv.id && !isArchive && setEditingInvoice(inv.id)}
+                                title={isArchive ? 'Archive PDF — non éditable' : 'Éditer'}
+                                disabled={isArchive}
                                 style={{
                                   padding: '6px 10px',
                                   background: '#8b5cf6',
@@ -668,8 +959,9 @@ export default function FacturationPage() {
                                 ✏️
                               </button>
                               <button
-                                onClick={() => inv.id && deleteInvoice(inv.id)}
-                                title="Supprimer"
+                                onClick={() => inv.id && !isArchive && deleteInvoice(inv.id)}
+                                title={isArchive ? 'Archive PDF — non supprimable' : 'Supprimer'}
+                                disabled={isArchive}
                                 style={{
                                   padding: '6px 10px',
                                   background: '#ef4444',
@@ -704,12 +996,12 @@ export default function FacturationPage() {
       {sendInvOpen && sendInvPrestation && (
         <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1600}}
           onClick={() => !sendInvSending && setSendInvOpen(false)}>
-          <div style={{background:'#fff',borderRadius:14,width:'95%',maxWidth:480,padding:'28px 32px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)'}}
+          <div style={{background:'var(--card)',borderRadius:14,width:'95%',maxWidth:480,padding:'28px 32px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)'}}
             onClick={e => e.stopPropagation()}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:22}}>
-              <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'#111827'}}>✉️ Envoyer la facture</h2>
+              <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'var(--text)'}}>✉️ Envoyer la facture</h2>
               <button onClick={() => setSendInvOpen(false)} disabled={sendInvSending}
-                style={{border:'none',background:'#f3f4f6',borderRadius:8,width:32,height:32,cursor:'pointer',fontSize:15,color:'#6b7280'}}>✕</button>
+                style={{border:'none',background:'var(--row-alt)',borderRadius:8,width:32,height:32,cursor:'pointer',fontSize:15,color:'#6b7280'}}>✕</button>
             </div>
 
             <div style={{padding:'10px 14px',background:'#f0fdf4',border:'1px solid #86efac',borderRadius:8,marginBottom:20,fontSize:13,color:'#065f46'}}>
@@ -718,7 +1010,7 @@ export default function FacturationPage() {
             </div>
 
             <div style={{marginBottom:16}}>
-              <label style={{display:'block',fontSize:12,fontWeight:700,color:'#374151',marginBottom:6}}>
+              <label style={{display:'block',fontSize:12,fontWeight:700,color:'var(--text-secondary)',marginBottom:6}}>
                 DESTINATAIRE(S) <span style={{color:'#dc2626'}}>*</span>
               </label>
               {sendInvSavedEmails.length > 0 && (
@@ -748,7 +1040,7 @@ export default function FacturationPage() {
             </div>
 
             <div style={{marginBottom:24}}>
-              <label style={{display:'block',fontSize:12,fontWeight:700,color:'#374151',marginBottom:6}}>OBJET</label>
+              <label style={{display:'block',fontSize:12,fontWeight:700,color:'var(--text-secondary)',marginBottom:6}}>OBJET</label>
               <input
                 type="text"
                 value={sendInvSubject}
@@ -759,7 +1051,7 @@ export default function FacturationPage() {
 
             <div style={{display:'flex',justifyContent:'flex-end',gap:10}}>
               <button onClick={() => setSendInvOpen(false)} disabled={sendInvSending}
-                style={{padding:'10px 20px',background:'#f3f4f6',border:'none',borderRadius:7,cursor:'pointer',fontSize:14,color:'#374151'}}>
+                style={{padding:'10px 20px',background:'var(--row-alt)',border:'none',borderRadius:7,cursor:'pointer',fontSize:14,color:'var(--text-secondary)'}}>
                 Annuler
               </button>
               <button onClick={sendInvoiceEmail} disabled={sendInvSending || !sendInvEmailTo.trim()}
@@ -771,13 +1063,165 @@ export default function FacturationPage() {
         </div>
       )}
 
+      {/* Corrections en cours Modal */}
+      {pendingCorrectionsOpen && (
+        <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1450}} onClick={() => setPendingCorrectionsOpen(false)}>
+          <div style={{background:'var(--card)',borderRadius:16,width:'95%',maxWidth:720,maxHeight:'88vh',overflow:'hidden',display:'flex',flexDirection:'column',boxShadow:'0 24px 64px rgba(0,0,0,0.25)'}} onClick={e => e.stopPropagation()}>
+            <div style={{padding:'20px 24px',borderBottom:'1px solid #e5e7eb',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+              <div>
+                <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'var(--text)'}}>📋 Corrections facture en cours</h2>
+                <p style={{margin:'6px 0 0',fontSize:13,color:'#6b7280'}}>Avoirs et compléments en attente — seront intégrés à la prochaine génération de facturation</p>
+              </div>
+              <button onClick={() => setPendingCorrectionsOpen(false)} style={{border:'none',background:'var(--row-alt)',borderRadius:8,width:32,height:32,cursor:'pointer',fontSize:15,color:'#6b7280'}}>✕</button>
+            </div>
+            <div style={{padding:'16px 24px',overflowY:'auto',flex:1}}>
+              {pendingCorrectionsLoading ? (
+                <div style={{padding:32,textAlign:'center',color:'#6b7280'}}>⏳ Chargement...</div>
+              ) : pendingCorrections.length === 0 ? (
+                <div style={{padding:32,textAlign:'center',color:'#6b7280',background:'var(--row-alt)',borderRadius:12}}>
+                  ✅ Aucune correction en attente
+                </div>
+              ) : (
+                <div style={{display:'flex',flexDirection:'column',gap:12}}>
+                  {pendingCorrections.map((row) => {
+                    const isEditing = editingCorrectionId === row.id
+                    const isSaving = correctionSavingId === row.id
+                    const isDeleting = correctionDeletingId === row.id
+                    const isNotifying = correctionNotifyingId === row.id
+                    const isNotified = !!row.correction_notified_at
+                    return (
+                    <div key={row.id} style={{padding:16,border:'1px solid #e5e7eb',borderRadius:12,background: isEditing ? '#fffbeb' : '#fff'}}>
+                      <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:12,flexWrap:'wrap'}}>
+                        <div>
+                          <div style={{fontWeight:700,fontSize:15,color:'var(--text)'}}>
+                            {row.adjustment_type === 'complement' ? '➕ Complément' : '➖ Avoir'}
+                            <span style={{marginLeft:8,color: row.adjustment_type === 'complement' ? '#16a34a' : '#dc2626'}}>
+                              {formatCorrectionAmount(row)}
+                            </span>
+                          </div>
+                          <div style={{fontSize:13,color:'var(--text-secondary)',marginTop:6}}>
+                            {row.first_name} {row.last_name}
+                            {row.email ? <span style={{color:'#9ca3af'}}> — {row.email}</span> : null}
+                          </div>
+                        </div>
+                        <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                          <span style={{display:'inline-block',padding:'4px 10px',borderRadius:999,background:'#fef3c7',color:'#92400e',fontSize:12,fontWeight:700}}>
+                            En attente facturation
+                          </span>
+                          {isNotified && (
+                            <span style={{display:'inline-block',padding:'4px 10px',borderRadius:999,background:'#dcfce7',color:'#166534',fontSize:12,fontWeight:700}} title={row.correction_notified_by ? `Par ${row.correction_notified_by}` : undefined}>
+                              ✉️ Notifié le {new Date(row.correction_notified_at).toLocaleString('fr-FR')}
+                            </span>
+                          )}
+                          {!isEditing && (
+                            <>
+                              <button type="button" onClick={() => notifyCorrectionUser(row)} disabled={isDeleting || isSaving || isNotifying || !row.email}
+                                style={{padding:'6px 12px',background: isNotified ? '#f0fdf4' : '#ecfdf5',color:'#047857',border:`1px solid ${isNotified ? '#86efac' : '#6ee7b7'}`,borderRadius:6,cursor: row.email ? 'pointer' : 'not-allowed',fontSize:12,fontWeight:600,opacity: row.email ? 1 : 0.5}}>
+                                {isNotifying ? '...' : isNotified ? 'Renvoyer' : 'Notifier'}
+                              </button>
+                              <button type="button" onClick={() => startEditCorrection(row)} disabled={isDeleting || isSaving || isNotifying}
+                                style={{padding:'6px 12px',background:'#eff6ff',color:'#1d4ed8',border:'1px solid #bfdbfe',borderRadius:6,cursor:'pointer',fontSize:12,fontWeight:600}}>
+                                Modifier
+                              </button>
+                              <button type="button" onClick={() => deleteCorrection(row)} disabled={isDeleting || isSaving || isNotifying}
+                                style={{padding:'6px 12px',background:'#fef2f2',color:'#b91c1c',border:'1px solid #fecaca',borderRadius:6,cursor:'pointer',fontSize:12,fontWeight:600}}>
+                                {isDeleting ? '...' : 'Supprimer'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditing ? (
+                        <div style={{marginTop:14,padding:14,background:'var(--card)',borderRadius:10,border:'1px solid #fcd34d',display:'grid',gap:12}}>
+                          <div style={{display:'flex',gap:12,flexWrap:'wrap'}}>
+                            <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:editCorrectionType==='complement'?'2px solid #16a34a':'1px solid #d1d5db',background:editCorrectionType==='complement'?'#f0fdf4':'#fff'}}>
+                              <input type="radio" name={`corrType-${row.id}`} checked={editCorrectionType==='complement'} onChange={() => setEditCorrectionType('complement')} />
+                              Complément (+)
+                            </label>
+                            <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:editCorrectionType==='avoir'?'2px solid #dc2626':'1px solid #d1d5db',background:editCorrectionType==='avoir'?'#fef2f2':'#fff'}}>
+                              <input type="radio" name={`corrType-${row.id}`} checked={editCorrectionType==='avoir'} onChange={() => setEditCorrectionType('avoir')} />
+                              Avoir (-)
+                            </label>
+                          </div>
+                          <div>
+                            <label style={{display:'block',fontSize:12,fontWeight:600,color:'var(--text-secondary)',marginBottom:4}}>Montant (€)</label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={editCorrectionAmount}
+                              onChange={e => setEditCorrectionAmount(sanitizeDecimalTyping(e.target.value))}
+                              onBlur={() => {
+                                const n = parseDecimal(editCorrectionAmount)
+                                if (n !== null) setEditCorrectionAmount(formatDecimalInput(n))
+                              }}
+                              placeholder="ex: 227,50"
+                              style={{width:'100%',maxWidth:200,padding:'9px 12px',border:'1px solid #d1d5db',borderRadius:8,fontSize:14,boxSizing:'border-box'}}
+                            />
+                            <div style={{fontSize:12,color:'#6b7280',marginTop:6}}>
+                              Montant qui sera enregistré :{' '}
+                              <strong style={{color: editCorrectionType === 'complement' ? '#16a34a' : '#dc2626'}}>
+                                {editCorrectionType === 'complement' ? '+' : '-'}
+                                {Math.abs(parseDecimal(editCorrectionAmount) || 0).toFixed(2).replace('.', ',')} €
+                              </strong>
+                            </div>
+                          </div>
+                          <div>
+                            <label style={{display:'block',fontSize:12,fontWeight:600,color:'var(--text-secondary)',marginBottom:4}}>Motif</label>
+                            <textarea value={editCorrectionReason} onChange={e => setEditCorrectionReason(e.target.value)} rows={2}
+                              style={{width:'100%',padding:'9px 12px',border:'1px solid #d1d5db',borderRadius:8,fontSize:14,boxSizing:'border-box',resize:'vertical'}} />
+                          </div>
+                          <div style={{display:'flex',gap:8}}>
+                            <button type="button" onClick={() => saveEditCorrection(row.id)} disabled={isSaving}
+                              style={{padding:'8px 16px',background:isSaving?'#9ca3af':'#059669',color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontWeight:700,fontSize:13}}>
+                              {isSaving ? 'Enregistrement...' : 'Enregistrer'}
+                            </button>
+                            <button type="button" onClick={cancelEditCorrection} disabled={isSaving}
+                              style={{padding:'8px 16px',background:'var(--row-alt)',border:'none',borderRadius:6,cursor:'pointer',fontWeight:500,fontSize:13}}>
+                              Annuler
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                      <div style={{marginTop:10,fontSize:13,color:'#6b7280',display:'grid',gap:4}}>
+                        <div>Prestation correction : <strong>#{row.id}</strong></div>
+                        {row.orig_invoice_number && (
+                          <div>Facture d&apos;origine : <strong>{row.orig_invoice_number}</strong></div>
+                        )}
+                        {row.analytic_name && <div>Analytique : {row.analytic_name}</div>}
+                        {row.reason && <div>Motif : {row.reason}</div>}
+                        {isNotified && (
+                          <div style={{color:'#059669',fontSize:12,fontWeight:600}}>
+                            Notification envoyée le {new Date(row.correction_notified_at).toLocaleString('fr-FR')}
+                            {row.correction_notified_by ? ` — ${row.correction_notified_by}` : ''}
+                          </div>
+                        )}
+                        <div style={{color:'#9ca3af',fontSize:12}}>
+                          Créé le {row.created_at ? new Date(row.created_at).toLocaleString('fr-FR') : '—'}
+                        </div>
+                      </div>
+                      )}
+                    </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            <div style={{padding:'14px 24px',borderTop:'1px solid #e5e7eb',display:'flex',justifyContent:'flex-end',gap:10}}>
+              <button onClick={() => setPendingCorrectionsOpen(false)} style={{padding:'9px 16px',background:'var(--row-alt)',border:'none',borderRadius:6,cursor:'pointer',fontWeight:500}}>Fermer</button>
+              <button onClick={() => { setPendingCorrectionsOpen(false); openCorrectionWizard() }} style={{padding:'9px 16px',background:'#f59e0b',color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontWeight:700}}>Nouvelle correction</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Correction Wizard Modal */}
       {correctionWizardOpen && (
         <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1500}} onClick={resetCorrectionWizard}>
-          <div style={{background:'#fff',borderRadius:14,width:'95%',maxWidth:520,maxHeight:'90vh',overflow:'auto',padding:'24px 28px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)'}} onClick={e => e.stopPropagation()}>
+          <div style={{background:'var(--card)',borderRadius:14,width:'95%',maxWidth:520,maxHeight:'90vh',overflow:'auto',padding:'24px 28px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)'}} onClick={e => e.stopPropagation()}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:18}}>
               <div>
-                <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'#111827'}}>⚠️ Correction facture</h2>
+                <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'var(--text)'}}>⚠️ Correction facture</h2>
                 <div style={{display:'flex',alignItems:'center',gap:6,marginTop:8}}>
                   {[1,2,3].map(s => (
                     <div key={s} style={{height:4,width:36,borderRadius:2,background:correctionStep>=s?'#f59e0b':'#e5e7eb',transition:'background 0.2s'}} />
@@ -785,7 +1229,7 @@ export default function FacturationPage() {
                   <span style={{fontSize:11,color:'#9ca3af',marginLeft:4}}>Étape {correctionStep} / 3</span>
                 </div>
               </div>
-              <button onClick={resetCorrectionWizard} style={{border:'none',background:'#f3f4f6',borderRadius:8,width:32,height:32,cursor:'pointer',fontSize:15,display:'flex',alignItems:'center',justifyContent:'center'}}>✕</button>
+              <button onClick={resetCorrectionWizard} style={{border:'none',background:'var(--row-alt)',borderRadius:8,width:32,height:32,cursor:'pointer',fontSize:15,display:'flex',alignItems:'center',justifyContent:'center'}}>✕</button>
             </div>
 
             {correctionLoadingData ? (
@@ -801,18 +1245,18 @@ export default function FacturationPage() {
                   }).sort((a,b) => a.name.localeCompare(b.name))
                   return (
                     <div>
-                      <p style={{color:'#374151',marginBottom:16,fontSize:14}}>Sélectionnez le prestataire dont vous souhaitez corriger une facture.</p>
+                      <p style={{color:'var(--text-secondary)',marginBottom:16,fontSize:14}}>Sélectionnez le prestataire dont vous souhaitez corriger une facture.</p>
                       {correctionAllPrestations.length === 0 ? (
-                        <div style={{color:'#6b7280',fontSize:13,padding:16,background:'#f9fafb',borderRadius:8,textAlign:'center'}}>Aucune prestation facturée ou payée trouvée.</div>
+                        <div style={{color:'#6b7280',fontSize:13,padding:16,background:'var(--row-alt)',borderRadius:8,textAlign:'center'}}>Aucune prestation facturée ou payée trouvée.</div>
                       ) : (
                         <div style={{display:'flex',flexDirection:'column',gap:8,maxHeight:320,overflowY:'auto'}}>
                           {users.map(u => (
                             <button key={u.user_id} onClick={() => { setCorrectionSelectedUserId(u.user_id); setCorrectionStep(2) }}
-                              style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'#fff',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
+                              style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'var(--card)',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
                               onMouseEnter={e => { e.currentTarget.style.borderColor='#f59e0b'; e.currentTarget.style.background='#fffbeb' }}
                               onMouseLeave={e => { e.currentTarget.style.borderColor='#e5e7eb'; e.currentTarget.style.background='#fff' }}
                             >
-                              <div style={{fontWeight:700,fontSize:14,color:'#1f2937'}}>👤 {u.name}</div>
+                              <div style={{fontWeight:700,fontSize:14,color:'var(--text)'}}>👤 {u.name}</div>
                               <div style={{fontSize:12,color:'#6b7280',marginTop:3}}>{correctionAllPrestations.filter(p => p.user_id === u.user_id).length} prestation(s) facturée(s)</div>
                             </button>
                           ))}
@@ -830,9 +1274,9 @@ export default function FacturationPage() {
                   return (
                     <div>
                       <button onClick={() => setCorrectionStep(1)} style={{background:'none',border:'none',cursor:'pointer',color:'#6b7280',fontSize:13,marginBottom:12,padding:0}}>← Retour</button>
-                      <p style={{color:'#374151',marginBottom:16,fontSize:14}}>Factures de <strong>{userName}</strong> — sélectionnez celle à corriger.</p>
+                      <p style={{color:'var(--text-secondary)',marginBottom:16,fontSize:14}}>Factures de <strong>{userName}</strong> — sélectionnez celle à corriger.</p>
                       {invoices.length === 0 ? (
-                        <div style={{color:'#6b7280',fontSize:13,padding:12,background:'#f9fafb',borderRadius:8}}>Aucune facture numérotée trouvée pour ce prestataire.</div>
+                        <div style={{color:'#6b7280',fontSize:13,padding:12,background:'var(--row-alt)',borderRadius:8}}>Aucune facture numérotée trouvée pour ce prestataire.</div>
                       ) : (
                         <div style={{display:'flex',flexDirection:'column',gap:8}}>
                           {invoices.map(inv => {
@@ -840,11 +1284,11 @@ export default function FacturationPage() {
                             const invTotal = invPrestations.reduce((s,p) => s + (parseFloat(p.remuneration)||0), 0)
                             return (
                               <button key={inv} onClick={() => { setCorrectionSelectedInvoice(inv); setCorrectionStep(3) }}
-                                style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'#fff',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
+                                style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'var(--card)',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
                                 onMouseEnter={e => { e.currentTarget.style.borderColor='#f59e0b'; e.currentTarget.style.background='#fffbeb' }}
                                 onMouseLeave={e => { e.currentTarget.style.borderColor='#e5e7eb'; e.currentTarget.style.background='#fff' }}
                               >
-                                <div style={{fontWeight:700,fontSize:14,color:'#1f2937'}}>📄 Facture {inv}</div>
+                                <div style={{fontWeight:700,fontSize:14,color:'var(--text)'}}>📄 Facture {inv}</div>
                                 <div style={{fontSize:12,color:'#6b7280',marginTop:4}}>{invPrestations.length} prestation(s) · {invTotal.toFixed(2)}€ total</div>
                               </button>
                             )
@@ -860,21 +1304,21 @@ export default function FacturationPage() {
                   const invPrestations = correctionAllPrestations.filter(p => p.user_id === correctionSelectedUserId && p.invoice_number === correctionSelectedInvoice)
                   return (
                     <div>
-                      <button onClick={() => { setCorrectionStep(2); setCorrectionSelectedPrestation(null); setCorrectionAmount(''); setCorrectionReason('') }} style={{background:'none',border:'none',cursor:'pointer',color:'#6b7280',fontSize:13,marginBottom:12,padding:0}}>← Retour</button>
+                      <button onClick={() => { setCorrectionStep(2); setCorrectionSelectedPrestation(null); setCorrectionAmount(''); setCorrectionReason(''); setCorrectionRemuneration(''); setCorrectionGardeHours(''); setCorrectionSortieHours(''); setCorrectionOvertimeHours('') }} style={{background:'none',border:'none',cursor:'pointer',color:'#6b7280',fontSize:13,marginBottom:12,padding:0}}>← Retour</button>
                       {!correctionSelectedPrestation ? (
                         <>
-                          <p style={{color:'#374151',marginBottom:16,fontSize:14}}>Sélectionnez la prestation à corriger.</p>
+                          <p style={{color:'var(--text-secondary)',marginBottom:16,fontSize:14}}>Sélectionnez la prestation à corriger.</p>
                           <div style={{display:'flex',flexDirection:'column',gap:8,maxHeight:260,overflowY:'auto'}}>
                             {invPrestations.map(p => (
-                              <button key={p.id} onClick={() => { setCorrectionSelectedPrestation(p); setCorrectionAmount(String(Math.abs(parseFloat(p.remuneration||0)))); setCorrectionReason(`AVOIR - correction facture ${p.invoice_number||'#'+p.id}`) }}
-                                style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'#fff',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
+                              <button key={p.id} onClick={() => fillCorrectionFromPrestation(p)}
+                                style={{padding:'12px 16px',border:'2px solid #e5e7eb',borderRadius:8,background:'var(--card)',cursor:'pointer',textAlign:'left',transition:'all 0.15s'}}
                                 onMouseEnter={e => { e.currentTarget.style.borderColor='#f59e0b'; e.currentTarget.style.background='#fffbeb' }}
                                 onMouseLeave={e => { e.currentTarget.style.borderColor='#e5e7eb'; e.currentTarget.style.background='#fff' }}
                               >
-                                <div style={{fontWeight:600,fontSize:13,color:'#1f2937'}}>{p.activity_type || p.analytic_name || 'Prestation #'+p.id}</div>
+                                <div style={{fontWeight:600,fontSize:13,color:'var(--text)'}}>{p.activity_type || p.analytic_name || 'Prestation #'+p.id}</div>
                                 <div style={{fontSize:12,color:'#6b7280',marginTop:3}}>
                                   📅 {p.date ? new Date(p.date).toLocaleDateString('fr-FR') : '-'} &nbsp;·&nbsp;
-                                  <strong style={{color:'#1f2937'}}>{(parseFloat(p.remuneration||0)).toFixed(2)}€</strong> &nbsp;·&nbsp;
+                                  <strong style={{color:'var(--text)'}}>{(parseFloat(p.remuneration||0)).toFixed(2)}€</strong> &nbsp;·&nbsp;
                                   {p.status}
                                 </div>
                               </button>
@@ -884,24 +1328,89 @@ export default function FacturationPage() {
                       ) : (
                         <>
                           <div style={{background:'#fef3c7',borderRadius:8,padding:12,marginBottom:16,fontSize:13,color:'#78350f'}}>
-                            Prestation sélectionnée : <strong>{correctionSelectedPrestation.activity_type || '#'+correctionSelectedPrestation.id}</strong><br/>
-                            Montant original : <strong>{(parseFloat(correctionSelectedPrestation.remuneration||0)).toFixed(2)}€</strong>
+                            Prestation <strong>#{correctionSelectedPrestation.id}</strong>
+                            {correctionSelectedPrestation.activity_type ? ` — ${correctionSelectedPrestation.activity_type}` : ''}
+                            <br />Facture <strong>{correctionSelectedInvoice}</strong>
+                          </div>
+
+                          <p style={{fontWeight:600,margin:'0 0 10px',fontSize:14}}>Saisie manuelle des montants</p>
+                          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:14}}>
+                            <div>
+                              <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Montant total (€) *</label>
+                              <input type="text" inputMode="decimal" value={correctionRemuneration} onChange={e => setCorrectionRemuneration(e.target.value)}
+                                placeholder="ex: 157.50" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}} />
+                            </div>
+                            <div>
+                              <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures garde</label>
+                              <input type="text" inputMode="decimal" value={correctionGardeHours} onChange={e => setCorrectionGardeHours(e.target.value)}
+                                placeholder="ex: 7" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}} />
+                            </div>
+                            <div>
+                              <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures sortie</label>
+                              <input type="text" inputMode="decimal" value={correctionSortieHours} onChange={e => setCorrectionSortieHours(e.target.value)}
+                                placeholder="ex: 3" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}} />
+                            </div>
+                            <div>
+                              <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures supplémentaires</label>
+                              <input type="text" inputMode="decimal" value={correctionOvertimeHours} onChange={e => setCorrectionOvertimeHours(e.target.value)}
+                                placeholder="ex: 1" style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}} />
+                            </div>
+                          </div>
+
+                          <div style={{marginBottom:14}}>
+                            <label style={{display:'block',fontWeight:600,marginBottom:4,fontSize:13}}>Raison *</label>
+                            <input type="text" value={correctionReason} onChange={e => setCorrectionReason(e.target.value)}
+                              style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}} />
+                          </div>
+
+                          <div style={{marginBottom:20}}>
+                            <button onClick={submitCorrectionManual} disabled={correctionSubmitting}
+                              style={{padding:'9px 16px',borderRadius:6,border:'none',background:correctionSubmitting?'#9ca3af':'#0366d6',color:'#fff',cursor:'pointer',fontWeight:700}}>
+                              {correctionSubmitting ? '...' : 'Enregistrer la correction'}
+                            </button>
+                            <p style={{fontSize:12,color:'#6b7280',margin:'8px 0 0'}}>Prise en compte à la prochaine extraction — le PDF actuel n&apos;est pas modifié.</p>
+                          </div>
+
+                          <hr style={{border:'none',borderTop:'1px solid #e5e7eb',margin:'16px 0'}} />
+                          <p style={{fontWeight:600,margin:'0 0 10px',fontSize:14}}>Régularisation sur la prochaine facture</p>
+                          <div style={{display:'flex',gap:8,marginBottom:12,flexWrap:'wrap'}}>
+                            <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:correctionAdjustmentType==='complement'?'2px solid #16a34a':'1px solid #d1d5db',background:correctionAdjustmentType==='complement'?'#f0fdf4':'#fff'}}>
+                              <input type="radio" name="adjTypeF" checked={correctionAdjustmentType==='complement'} onChange={() => setCorrectionAdjustmentType('complement')} />
+                              <span style={{fontSize:13}}>Complément — on lui doit</span>
+                            </label>
+                            <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:correctionAdjustmentType==='avoir'?'2px solid #dc2626':'1px solid #d1d5db',background:correctionAdjustmentType==='avoir'?'#fef2f2':'#fff'}}>
+                              <input type="radio" name="adjTypeF" checked={correctionAdjustmentType==='avoir'} onChange={() => setCorrectionAdjustmentType('avoir')} />
+                              <span style={{fontSize:13}}>Avoir — trop payé</span>
+                            </label>
                           </div>
                           <div style={{marginBottom:14}}>
-                            <label style={{display:'block',fontWeight:600,marginBottom:4,fontSize:13}}>Montant de l'avoir (€) <span style={{color:'#dc2626'}}>*</span></label>
-                            <input type="number" step="0.01" min="0.01" value={correctionAmount} onChange={e => setCorrectionAmount(e.target.value)}
-                              style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:15,boxSizing:'border-box'}} />
-                            <div style={{fontSize:12,color:'#6b7280',marginTop:4}}>Sera inscrit comme <strong style={{color:'#dc2626'}}>{correctionAmount ? (-Math.abs(Number(correctionAmount))).toFixed(2) : '-X.XX'}€</strong> dans la prochaine facture</div>
-                          </div>
-                          <div style={{marginBottom:20}}>
-                            <label style={{display:'block',fontWeight:600,marginBottom:4,fontSize:13}}>Raison <span style={{color:'#dc2626'}}>*</span></label>
-                            <input type="text" value={correctionReason} onChange={e => setCorrectionReason(e.target.value)}
-                              style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,boxSizing:'border-box'}} />
+                            <label style={{display:'block',fontWeight:600,marginBottom:4,fontSize:13}}>Montant (€)</label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={correctionAmount}
+                              onChange={e => setCorrectionAmount(sanitizeDecimalTyping(e.target.value))}
+                              onBlur={() => {
+                                const n = parseDec(correctionAmount)
+                                if (n !== null) setCorrectionAmount(formatDecimalInput(n))
+                              }}
+                              placeholder="ex: 227,50"
+                              style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,boxSizing:'border-box'}}
+                            />
+                            <div style={{fontSize:12,color:'#6b7280',marginTop:4}}>
+                              Sera inscrit comme{' '}
+                              <strong style={{color: correctionAdjustmentType === 'complement' ? '#16a34a' : '#dc2626'}}>
+                                {correctionAmount
+                                  ? `${correctionAdjustmentType === 'complement' ? '+' : '-'}${Math.abs(parseDec(correctionAmount) || 0).toFixed(2).replace('.', ',')}€`
+                                  : (correctionAdjustmentType === 'complement' ? '+X,XX€' : '-X,XX€')}
+                              </strong>{' '}
+                              sur la prochaine facture
+                            </div>
                           </div>
                           <div style={{display:'flex',justifyContent:'space-between',gap:8}}>
-                            <button onClick={() => { setCorrectionSelectedPrestation(null); setCorrectionAmount(''); setCorrectionReason('') }} style={{padding:'9px 16px',background:'#f3f4f6',border:'none',borderRadius:6,cursor:'pointer',fontWeight:500}}>Choisir une autre</button>
-                            <button onClick={submitCorrectionAvoir} disabled={correctionSubmitting} style={{padding:'9px 20px',background:correctionSubmitting?'#9ca3af':'#f59e0b',color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontWeight:700}}>
-                              {correctionSubmitting ? 'Création...' : '✅ Confirmer l\'avoir'}
+                            <button onClick={() => { setCorrectionSelectedPrestation(null); setCorrectionAmount(''); setCorrectionReason(''); setCorrectionRemuneration(''); setCorrectionGardeHours(''); setCorrectionSortieHours(''); setCorrectionOvertimeHours(''); setCorrectionAdjustmentType('complement') }} style={{padding:'9px 16px',background:'var(--row-alt)',border:'none',borderRadius:6,cursor:'pointer',fontWeight:500}}>Choisir une autre</button>
+                            <button onClick={submitCorrectionAvoir} disabled={correctionSubmitting} style={{padding:'9px 20px',background:correctionSubmitting?'#9ca3af':(correctionAdjustmentType==='complement'?'#16a34a':'#f59e0b'),color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontWeight:700}}>
+                              {correctionSubmitting ? 'Création...' : (correctionAdjustmentType === 'complement' ? 'Créer le complément' : 'Créer l\'avoir')}
                             </button>
                           </div>
                         </>
@@ -913,7 +1422,7 @@ export default function FacturationPage() {
             )}
 
             <div style={{marginTop:20,textAlign:'right'}}>
-              <button onClick={resetCorrectionWizard} style={{padding:'8px 14px',background:'#f3f4f6',border:'none',borderRadius:6,cursor:'pointer',color:'#374151',fontSize:13}}>Fermer</button>
+              <button onClick={resetCorrectionWizard} style={{padding:'8px 14px',background:'var(--row-alt)',border:'none',borderRadius:6,cursor:'pointer',color:'var(--text-secondary)',fontSize:13}}>Fermer</button>
             </div>
           </div>
         </div>
@@ -922,12 +1431,12 @@ export default function FacturationPage() {
       {/* Manual Invoice Modal */}
       {manualInvoiceOpen && (
         <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.65)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1400}} onClick={() => !manualInvoiceSubmitting && setManualInvoiceOpen(false)}>
-          <div style={{background:'#fff',borderRadius:16,width:'95%',maxWidth: manualStep===2 ? 660 : 500,maxHeight:'92vh',overflow:'auto',padding:'28px 32px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)',transition:'max-width 0.2s'}} onClick={e => e.stopPropagation()}>
+          <div style={{background:'var(--card)',borderRadius:16,width:'95%',maxWidth: manualStep===2 ? 660 : 500,maxHeight:'92vh',overflow:'auto',padding:'28px 32px',boxShadow:'0 24px 64px rgba(0,0,0,0.3)',transition:'max-width 0.2s'}} onClick={e => e.stopPropagation()}>
 
             {/* Header + progress */}
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:22}}>
               <div>
-                <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'#111827'}}>✍️ Facture manuelle</h2>
+                <h2 style={{margin:0,fontSize:18,fontWeight:700,color:'var(--text)'}}>✍️ Facture manuelle</h2>
                 <div style={{display:'flex',alignItems:'center',gap:6,marginTop:10}}>
                   {[1,2,3].map(s => (
                     <div key={s} style={{height:4,width:36,borderRadius:2,background:manualStep>=s?'#7c3aed':'#e5e7eb',transition:'background 0.2s'}} />
@@ -935,7 +1444,7 @@ export default function FacturationPage() {
                   <span style={{fontSize:11,color:'#9ca3af',marginLeft:4}}>Étape {manualStep} / 3</span>
                 </div>
               </div>
-              <button onClick={() => setManualInvoiceOpen(false)} disabled={manualInvoiceSubmitting} style={{border:'none',background:'#f3f4f6',borderRadius:8,width:32,height:32,fontSize:15,cursor:'pointer',color:'#6b7280',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>✕</button>
+              <button onClick={() => setManualInvoiceOpen(false)} disabled={manualInvoiceSubmitting} style={{border:'none',background:'var(--row-alt)',borderRadius:8,width:32,height:32,fontSize:15,cursor:'pointer',color:'#6b7280',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>✕</button>
             </div>
 
             {/* ── ÉTAPE 1 : Prestataire ── */}
@@ -966,7 +1475,7 @@ export default function FacturationPage() {
                             {(u.first_name||u.company||u.email||'?')[0].toUpperCase()}
                           </div>
                           <div>
-                            <div style={{fontWeight:600,fontSize:14,color:'#1f2937'}}>{u.company || `${u.first_name||''} ${u.last_name||''}`.trim() || u.email}</div>
+                            <div style={{fontWeight:600,fontSize:14,color:'var(--text)'}}>{u.company || `${u.first_name||''} ${u.last_name||''}`.trim() || u.email}</div>
                             <div style={{fontSize:12,color:'#9ca3af'}}>{u.email}</div>
                           </div>
                         </button>
@@ -981,7 +1490,7 @@ export default function FacturationPage() {
                         {(selectedManualUser.first_name||selectedManualUser.company||selectedManualUser.email||'?')[0].toUpperCase()}
                       </div>
                       <div>
-                        <div style={{fontWeight:700,fontSize:14,color:'#1f2937'}}>{selectedManualUser.company || `${selectedManualUser.first_name||''} ${selectedManualUser.last_name||''}`.trim()}</div>
+                        <div style={{fontWeight:700,fontSize:14,color:'var(--text)'}}>{selectedManualUser.company || `${selectedManualUser.first_name||''} ${selectedManualUser.last_name||''}`.trim()}</div>
                         <div style={{fontSize:12,color:'#6b7280'}}>{selectedManualUser.email}</div>
                       </div>
                     </div>
@@ -1088,9 +1597,9 @@ export default function FacturationPage() {
                 )}
 
                 {/* Hours section - identical to ManualHourEntry modal */}
-                <div style={{marginBottom:16,padding:14,border:'1px solid #e5e7eb',borderRadius:10,background:'#f9fafb'}}>
+                <div style={{marginBottom:16,padding:14,border:'1px solid #e5e7eb',borderRadius:10,background:'var(--row-alt)'}}>
                   <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:14}}>
-                    <div style={{fontWeight:700,fontSize:14,color:'#1f2937'}}>📊 Heures de travail</div>
+                    <div style={{fontWeight:700,fontSize:14,color:'var(--text)'}}>📊 Heures de travail</div>
                     {/* Type toggle */}
                     <div style={{display:'flex',gap:4,background:'#e5e7eb',borderRadius:8,padding:3}}>
                       {[['garde','🌙 Garde'],['simple','⏱️ Simple'],['forfait','📋 Forfait']].map(([t,label]) => (
@@ -1112,7 +1621,7 @@ export default function FacturationPage() {
                         <input type="number" step="0.25" min="0" placeholder="0"
                           value={manualForm.total_duration}
                           onChange={e => setManualForm(f=>({...f,total_duration:e.target.value}))}
-                          style={{width:'100%',padding:'8px 10px',border:'1px solid #bfdbfe',borderRadius:6,fontSize:14,fontWeight:700,background:'white',boxSizing:'border-box'}} />
+                          style={{width:'100%',padding:'8px 10px',border:'1px solid #bfdbfe',borderRadius:6,fontSize:14,fontWeight:700,background:'var(--card)',boxSizing:'border-box'}} />
                         {manualForm.total_duration && <div style={{fontSize:11,color:'#1d4ed8',marginTop:4}}>Durée de référence</div>}
                       </div>
 
@@ -1206,7 +1715,7 @@ export default function FacturationPage() {
                         style={{width:'100%',padding:'11px 14px',border:'2px solid #e5e7eb',borderRadius:8,fontSize:14,boxSizing:'border-box'}} />
                     </div>
                     {suggestedRate && !manualForm.unit_price && (
-                      <div style={{marginBottom:16,display:'flex',alignItems:'center',gap:8,padding:'8px 12px',background:'#fffbeb',border:'1px solid #fde68a',borderRadius:8}}>
+                      <div style={{marginBottom:16,display:'flex',alignItems:'center',gap:8,padding:'8px 12px',background:'var(--thead-bg)',border:'1px solid #fde68a',borderRadius:8}}>
                         <span style={{fontSize:12,color:'#92400e'}}>💡 Taux de l'activité : <strong>{suggestedRate} €/h</strong></span>
                         <button onClick={() => setManualForm(f=>({...f,unit_price:String(suggestedRate)}))} style={{fontSize:11,padding:'3px 10px',background:'#f59e0b',color:'white',border:'none',borderRadius:6,cursor:'pointer',fontWeight:700}}>Utiliser</button>
                       </div>
@@ -1259,7 +1768,7 @@ export default function FacturationPage() {
 function StatCard({ label, value, icon, color }) {
   return (
     <div style={{
-      background: 'white',
+      background:'var(--card)',
       border: `2px solid ${color}20`,
       borderRadius: 8,
       padding: 20,
@@ -1287,7 +1796,7 @@ function StatusBadge({ status }) {
     'pending': { bg: '#fef3c7', color: '#92400e', label: '⏳ En attente' },
     'paid': { bg: '#dcfce7', color: '#166534', label: '✅ Payée' },
   }
-  const config = statusConfig[status] || { bg: '#f3f4f6', color: '#374151', label: status || '—' }
+  const config = statusConfig[status] || { bg: '#f3f4f6', color:'var(--text-secondary)', label: status || '—' }
   return (
     <span style={{background: config.bg, color: config.color, padding: '4px 8px', borderRadius: 4, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap'}}>
       {config.label}

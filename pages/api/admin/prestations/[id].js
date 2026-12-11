@@ -1,19 +1,39 @@
-﻿// Minimal handler - single export to ensure no duplicates
+// Minimal handler - single export to ensure no duplicates
 const { getPool } = require('../../../../services/db')
-const { sendStatusChangeEmail } = require('../../../../services/emailService')
+const { sendStatusChangeEmail, buildStatusEmailAmountFieldsAsync } = require('../../../../services/emailService')
+const { requireAuth, requireAdmin, hasAdminRole } = require('../../../../services/apiAuth')
 
 export const config = {
   api: {
     bodyParser: {
-      sizeLimit: '10mb',
+      sizeLimit: '25mb',
     },
   },
+}
+
+const USER_EDITABLE_STATUSES = new Set([
+  'À saisir',
+  "En attente d'approbation",
+  "En attente d'envoie",
+])
+
+function sanitizeUserPatchBody(body) {
+  const next = { ...(body || {}) }
+  delete next.validated_by_id
+  delete next.validated_by_email
+  delete next.refusalReason
+  if (next.status && !USER_EDITABLE_STATUSES.has(next.status)) {
+    next.status = "En attente d'approbation"
+  }
+  return next
 }
 
 export default async function handler(req, res){
   const pool = getPool()
   try{
     if (req.method === 'DELETE'){
+      const adminUser = requireAdmin(req, res)
+      if (!adminUser) return
       const { id } = req.query || {}
       if (!id) return res.status(400).json({ error: 'missing id' })
       await pool.query('DELETE FROM prestations WHERE id = $1', [id])
@@ -24,14 +44,31 @@ export default async function handler(req, res){
       res.setHeader('Allow','PATCH, DELETE')
       return res.status(405).end('Method Not Allowed')
     }
+
+    const authUser = requireAuth(req, res)
+    if (!authUser) return
+
+    const isAdmin = hasAdminRole(authUser.roles)
+    if (!isAdmin) {
+      req.body = sanitizeUserPatchBody(req.body)
+    }
+
     const { id } = req.query || {}
     if (!id) return res.status(400).json({ error: 'missing id' })
 
-    // Guard: prevent reverting a prestation that's already invoiced or sent to billing
-    const currentRes = await pool.query('SELECT status FROM prestations WHERE id = $1', [id])
-    const currentStatus = currentRes.rows[0]?.status
-    if (!currentStatus) return res.status(404).json({ error: 'not found' })
+    const currentRes = await pool.query('SELECT status, user_id FROM prestations WHERE id = $1', [id])
+    const currentRow = currentRes.rows?.[0]
+    if (!currentRow) return res.status(404).json({ error: 'not found' })
 
+    if (!isAdmin && String(currentRow.user_id) !== String(authUser.id)) {
+      return res.status(403).json({ error: 'forbidden', message: 'Vous ne pouvez modifier que vos propres prestations.' })
+    }
+
+    if (!isAdmin && !USER_EDITABLE_STATUSES.has(currentRow.status)) {
+      return res.status(409).json({ error: 'Cette prestation ne peut plus être modifiée.' })
+    }
+
+    const currentStatus = currentRow.status
     const nextStatus = req.body?.status
     if (currentStatus === 'Facturé' || currentStatus === 'Payé') {
       if (nextStatus && nextStatus !== currentStatus && nextStatus !== 'Annulé') {
@@ -213,11 +250,13 @@ export default async function handler(req, res){
           try{
             const fsLocal = require('fs')
             const pathLocal = require('path')
+            const candInvoice = pathLocal.join(process.cwd(), 'public', 'assets', 'logo-invoice.png')
             const candMed = pathLocal.join(process.cwd(), 'public', 'assets', 'med team logo.png')
             const candLogo = pathLocal.join(process.cwd(), 'public', 'assets', 'logo.png')
             let chosen = null
-            if (fsLocal.existsSync(candMed)) chosen = candMed
+            if (fsLocal.existsSync(candInvoice)) chosen = candInvoice
             else if (fsLocal.existsSync(candLogo)) chosen = candLogo
+            else if (fsLocal.existsSync(candMed)) chosen = candMed
             if (chosen){
               const buf = fsLocal.readFileSync(chosen)
               const ext = (pathLocal.extname(chosen) || '').toLowerCase()
@@ -349,8 +388,8 @@ export default async function handler(req, res){
     body{ font-family: 'Helvetica Neue', Arial, Helvetica, sans-serif; color:#111; font-size:12px; margin:28px }
     .header{ display:flex; justify-content:space-between; align-items:flex-start; gap:20px }
     .left-brand{ display:flex; flex-direction:column; gap:8px; align-items:flex-start }
-      .logo-wrap{ width:240px; height:240px; display:flex; align-items:center; justify-content:center; background:transparent; border:none }
-      .logo-wrap img{ max-width:220px; max-height:220px; width:auto; height:auto; border-radius:0; object-fit:contain }
+      .logo-wrap{ display:flex; align-items:flex-start; justify-content:flex-start; margin:0 0 6px -4px }
+      .logo-wrap img{ height:120px; width:auto; max-width:150px; border-radius:0; object-fit:contain; display:block }
       .provider{ line-height:1.05 }
       .provider .name{ font-weight:800; font-size:20px }
       .provider .meta{ color:#444; margin-top:6px }
@@ -375,6 +414,9 @@ export default async function handler(req, res){
       table.items tfoot td{ padding:8px; border:1px solid #ddd; background:#fff }
       .footer{ clear:both; margin-top:40px; font-size:11px; color:#666 }
       .small-muted{ color:#666; font-size:12px }
+      .vat-exemption { margin-top:10px; font-size:10px; color:#444; line-height:1.4 }
+      .mandate-notice { margin-top: 14px; padding-top: 10px; border-top: 1px solid #dbe3ef; font-size: 10px; color: #334155; line-height: 1.45 }
+      .mandate-notice .mandate-line { font-weight: 700; color: #1e3a8a; margin-bottom: 2px }
     </style>
   </head>
   <body>
@@ -403,6 +445,7 @@ export default async function handler(req, res){
           <div>Croix-Rouge de Belgique</div>
           <div>Medical Team Bruxelles Capitale</div>
           <div class="small-muted">Rue Rempart des Moines 78, 1000&nbsp;Bruxelles</div>
+          <div>BE0406.729.809</div>
         </div>
       </div>
     </div>
@@ -444,6 +487,11 @@ export default async function handler(req, res){
         </tr>
       </tfoot>
       </table>
+      <div class="vat-exemption">Exemption de TVA : Prestations de soins médicaux ou infirmiers à finalité thérapeutique – Article 44, § 1er, 1°, du Code de la TVA.</div>
+      <div class="mandate-notice">
+        <div class="mandate-line">SIRONA CONSULT SRL | Mandataire de facturation | BCE BE0776.698.596</div>
+        <div>Facture établie par Sirona Consult SRL, en qualité de mandataire, au nom et pour le compte du professionnel de santé identifié ci-dessus.</div>
+      </div>
     </div>
 
     <div class="footer">
@@ -490,17 +538,20 @@ export default async function handler(req, res){
           }
         } catch(e) { /* ignore */ }
       }
-      sendStatusChangeEmail({
-        userEmail: updatedRow.user_email,
-        firstName: updatedRow.user_first_name || updatedRow.first_name || '',
-        status: req.body.status,
-        date: updatedRow.date,
-        analyticName: updatedRow.analytic_name || updatedRow.ebrigade_activity_name || '',
-        payType: updatedRow.pay_type || '',
-        invoiceNumber: updatedRow.invoice_number || null,
-        refusalReason: req.body.refusalReason || null,
-        pdfPath: pdfFilePath,
-      }).catch(e => console.warn('[prestations/[id]] status email failed:', e.message))
+      buildStatusEmailAmountFieldsAsync(pool, updatedRow)
+        .then((amountFields) => sendStatusChangeEmail({
+          userEmail: updatedRow.user_email,
+          firstName: updatedRow.user_first_name || updatedRow.first_name || '',
+          status: req.body.status,
+          date: updatedRow.date,
+          analyticName: updatedRow.analytic_name || updatedRow.ebrigade_activity_name || '',
+          payType: updatedRow.pay_type || '',
+          invoiceNumber: updatedRow.invoice_number || null,
+          refusalReason: req.body.refusalReason || null,
+          pdfPath: pdfFilePath,
+          ...amountFields,
+        }))
+        .catch(e => console.warn('[prestations/[id]] status email failed:', e.message))
     }
 
     return res.status(200).json(updatedRow)

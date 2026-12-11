@@ -121,7 +121,7 @@ export default function GenerateSendTable(){
   return (
     <div>
       <div style={{marginBottom:20}}>
-        <p style={{color:'#666',fontSize:14}}>
+        <p style={{color:'var(--muted)',fontSize:14}}>
           Les analytiques ci-dessous ont des factures prêtes à envoyer. Cliquez sur le bouton pour générer et envoyer un PDF combiné avec toutes les factures aux destinataires configurés.
         </p>
       </div>
@@ -129,7 +129,7 @@ export default function GenerateSendTable(){
       {loading ? (
         <div className="small-muted">Chargement des analytiques...</div>
       ) : analyticGroups.length === 0 ? (
-        <div style={{padding:20,background:'#f9fafb',borderRadius:8,color:'#666',textAlign:'center'}}>
+        <div style={{padding:20,background:'var(--row-alt)',borderRadius:8,color:'var(--muted)',textAlign:'center'}}>
           Aucune analytique disponible.
         </div>
       ) : (
@@ -142,7 +142,7 @@ export default function GenerateSendTable(){
                   padding:16,
                   border:'1px solid #e5e7eb',
                   borderRadius:8,
-                  background:'#fff',
+                  background:'var(--card)',
                   boxShadow:'0 1px 3px rgba(0,0,0,0.1)',
                   transition:'all 0.2s'
                 }}
@@ -156,7 +156,7 @@ export default function GenerateSendTable(){
                 }}
               >
                 <div style={{marginBottom:12}}>
-                  <h3 style={{margin:'0 0 6px 0',fontSize:16,fontWeight:600,color:'#1f2937'}}>
+                  <h3 style={{margin:'0 0 6px 0',fontSize:16,fontWeight:600,color:'var(--text)'}}>
                     {analytic.code ? `[${analytic.code}]` : ''} {analytic.name}
                   </h3>
                   <div style={{fontSize:13,color:'#6b7280'}}>
@@ -199,10 +199,10 @@ export default function GenerateSendTable(){
 
           {/* History section */}
           <div style={{marginTop:32,borderTop:'2px solid #e5e7eb',paddingTop:24}}>
-            <h2 style={{fontSize:18,fontWeight:700,marginBottom:16,color:'#1f2937'}}>📋 Historique des envois</h2>
+            <h2 style={{fontSize:18,fontWeight:700,marginBottom:16,color:'var(--text)'}}>📋 Historique des envois</h2>
             
             {analyticGroups.length === 0 ? (
-              <div style={{padding:16,background:'#f9fafb',borderRadius:8,color:'#666',textAlign:'center'}}>
+              <div style={{padding:16,background:'var(--row-alt)',borderRadius:8,color:'var(--muted)',textAlign:'center'}}>
                 Aucun historique d'envoi.
               </div>
             ) : (
@@ -210,8 +210,8 @@ export default function GenerateSendTable(){
                 {analyticGroups.map(analytic => {
                   const history = sendHistory[analytic.id] || []
                   return (
-                    <div key={`history-${analytic.id}`} style={{background:'#f9fafb',borderRadius:8,padding:16,border:'1px solid #e5e7eb'}}>
-                      <h4 style={{margin:'0 0 12px 0',color:'#1f2937',fontWeight:600}}>
+                    <div key={`history-${analytic.id}`} style={{background:'var(--row-alt)',borderRadius:8,padding:16,border:'1px solid #e5e7eb'}}>
+                      <h4 style={{margin:'0 0 12px 0',color:'var(--text)',fontWeight:600}}>
                         {analytic.code ? `[${analytic.code}]` : ''} {analytic.name}
                       </h4>
                       
@@ -222,7 +222,7 @@ export default function GenerateSendTable(){
                           {history.map((send, idx) => (
                             <div key={send.id || idx} style={{
                               padding:12,
-                              background:'#fff',
+                              background:'var(--card)',
                               borderRadius:6,
                               border:'1px solid #d1d5db',
                               fontSize:13,
@@ -232,7 +232,7 @@ export default function GenerateSendTable(){
                               gap:12
                             }}>
                               <div style={{flex:1}}>
-                                <div style={{fontWeight:600,color:'#1f2937',marginBottom:4}}>
+                                <div style={{fontWeight:600,color:'var(--text)',marginBottom:4}}>
                                   📅 {new Date(send.sent_at).toLocaleDateString('fr-FR', {day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})}
                                 </div>
                                 <div style={{color:'#6b7280',marginBottom:4}}>

@@ -28,7 +28,7 @@ export default async function handler(req, res) {
     
     console.log('[UPLOAD] Parsed - fields:', Object.keys(fields), 'files:', Object.keys(files))
 
-    const email = fields.email?.[0]
+    const email = String(fields.email?.[0] || '').trim()
     if (!email) {
       return res.status(400).json({ error: 'Missing email' })
     }
@@ -48,7 +48,12 @@ export default async function handler(req, res) {
 
     try {
       const pool = getPool()
-      const usersResult = await pool.query('SELECT id FROM users WHERE email = $1', [email])
+      // Même recherche que /api/prestations : la session peut contenir
+      // l'email tel que saisi (casse, espaces), alors que users.email est normalisé.
+      const usersResult = await pool.query(
+        'SELECT id FROM users WHERE LOWER(TRIM(email)) = LOWER($1)',
+        [email]
+      )
       const users = usersResult.rows || []
 
       if (!users[0]) {
@@ -74,6 +79,23 @@ export default async function handler(req, res) {
       if (!docs || !docs[0]) {
         console.error('[UPLOAD] DB insert returned no rows!')
         return res.status(500).json({ error: 'DB insert failed - no id returned' })
+      }
+
+      // Remplacer les RIB précédents encore en attente (un seul pending actif)
+      try {
+        await pool.query(
+          `UPDATE documents
+           SET validation_status = 'replaced',
+               rejection_reason = COALESCE(rejection_reason, 'Remplacé par un nouveau RIB soumis'),
+               validated_at = COALESCE(validated_at, NOW())
+           WHERE user_id = $1
+             AND id <> $2
+             AND UPPER(COALESCE(type, 'RIB')) = 'RIB'
+             AND validation_status = 'pending'`,
+          [userId, docs[0].id]
+        )
+      } catch (replaceErr) {
+        console.warn('[UPLOAD] Could not supersede pending RIBs:', replaceErr.message)
       }
 
       console.log('[UPLOAD] Success, document id:', docs[0].id)

@@ -185,25 +185,25 @@ export default function AdminMissingPrestations() {
 
   return (
     <div style={{ maxWidth: 1200, margin: '0 auto', padding: '24px 16px', fontFamily: 'Arial, sans-serif' }}>
-      <h2 style={{ color: '#1e293b', marginTop: 0 }}>⚠️ Saisies manquantes</h2>
-      <p style={{ color: '#64748b', marginBottom: 24 }}>
+      <h2 style={{ color:'var(--text)', marginTop: 0 }}>⚠️ Saisies manquantes</h2>
+      <p style={{ color:'var(--muted)', marginBottom: 24 }}>
         Activités eBrigade passées pour lesquelles aucune prestation n'a été soumise dans le système.
       </p>
 
       {/* Filters */}
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 24, alignItems: 'flex-end' }}>
         <div>
-          <label style={{ display: 'block', fontSize: 12, color: '#64748b', marginBottom: 4 }}>Début</label>
+          <label style={{ display: 'block', fontSize: 12, color:'var(--muted)', marginBottom: 4 }}>Début</label>
           <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
             style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 6, fontSize: 14 }} />
         </div>
         <div>
-          <label style={{ display: 'block', fontSize: 12, color: '#64748b', marginBottom: 4 }}>Fin</label>
+          <label style={{ display: 'block', fontSize: 12, color:'var(--muted)', marginBottom: 4 }}>Fin</label>
           <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
             style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 6, fontSize: 14 }} />
         </div>
         <div>
-          <label style={{ display: 'block', fontSize: 12, color: '#64748b', marginBottom: 4 }}>Grouper par</label>
+          <label style={{ display: 'block', fontSize: 12, color:'var(--muted)', marginBottom: 4 }}>Grouper par</label>
           <select value={groupBy} onChange={e => setGroupBy(e.target.value)}
             style={{ padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 6, fontSize: 14 }}>
             <option value="user">Utilisateur</option>
@@ -241,28 +241,28 @@ export default function AdminMissingPrestations() {
         <div style={{ display: 'flex', gap: 16, marginBottom: 28, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 160, background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 10, padding: '16px 20px' }}>
             <div style={{ fontSize: 28, fontWeight: 700, color: '#dc2626' }}>{data.totalMissing}</div>
-            <div style={{ color: '#64748b', fontSize: 13 }}>Saisies manquantes</div>
+            <div style={{ color:'var(--muted)', fontSize: 13 }}>Saisies manquantes</div>
           </div>
           <div style={{ flex: 1, minWidth: 160, background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 10, padding: '16px 20px' }}>
             <div style={{ fontSize: 28, fontWeight: 700, color: '#ea580c' }}>{data.usersAffected}</div>
-            <div style={{ color: '#64748b', fontSize: 13 }}>Utilisateurs concernés</div>
+            <div style={{ color:'var(--muted)', fontSize: 13 }}>Utilisateurs concernés</div>
           </div>
           <div style={{ flex: 1, minWidth: 160, background: '#f0f9ff', border: '1px solid #7dd3fc', borderRadius: 10, padding: '16px 20px' }}>
             <div style={{ fontSize: 28, fontWeight: 700, color: '#0284c7' }}>{data.ebrigadeTotal || '–'}</div>
-            <div style={{ color: '#64748b', fontSize: 13 }}>Participations eBrigade</div>
+            <div style={{ color:'var(--muted)', fontSize: 13 }}>Participations eBrigade</div>
           </div>
           <div style={{ flex: 1, minWidth: 160, background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 10, padding: '16px 20px' }}>
             <div style={{ fontSize: 28, fontWeight: 700, color: '#16a34a' }}>
               {data.ebrigadeTotal ? `${Math.round((1 - data.totalMissing / data.ebrigadeTotal) * 100)}%` : '–'}
             </div>
-            <div style={{ color: '#64748b', fontSize: 13 }}>Taux de soumission</div>
+            <div style={{ color:'var(--muted)', fontSize: 13 }}>Taux de soumission</div>
           </div>
         </div>
       )}
 
       {/* Table — grouped by user */}
       {!loading && items.length === 0 && data && (
-        <div style={{ textAlign: 'center', padding: 40, color: '#64748b', background: '#f8fafc', borderRadius: 10 }}>
+        <div style={{ textAlign: 'center', padding: 40, color:'var(--muted)', background:'var(--row-alt)', borderRadius: 10 }}>
           ✅ Aucune saisie manquante pour cette période.
         </div>
       )}
@@ -270,13 +270,13 @@ export default function AdminMissingPrestations() {
       {!loading && items.length > 0 && groupBy === 'user' && (
         <div>
           {groupByUser(items).map(({ user, rows }) => (
-            <div key={user.user_id} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, marginBottom: 20, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-              <div style={{ background: '#f8fafc', padding: '12px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div key={user.user_id} style={{ background:'var(--card)', border: '1px solid #e2e8f0', borderRadius: 10, marginBottom: 20, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+              <div style={{ background:'var(--row-alt)', padding: '12px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <span style={{ fontWeight: 700, color: '#1e293b', fontSize: 15 }}>
+                  <span style={{ fontWeight: 700, color:'var(--text)', fontSize: 15 }}>
                     {user.last_name} {user.first_name}
                   </span>
-                  <span style={{ color: '#64748b', fontSize: 13, marginLeft: 10 }}>{user.user_email}</span>
+                  <span style={{ color:'var(--muted)', fontSize: 13, marginLeft: 10 }}>{user.user_email}</span>
                 </div>
                 <span style={{ background: '#fee2e2', color: '#b91c1c', padding: '2px 10px', borderRadius: 12, fontSize: 13, fontWeight: 600 }}>
                   {rows.length} manquante{rows.length > 1 ? 's' : ''}
@@ -284,7 +284,7 @@ export default function AdminMissingPrestations() {
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr style={{ background: '#fafafa', fontSize: 12, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  <tr style={{ background:'var(--row-alt)', fontSize: 12, color:'var(--muted)', textTransform: 'uppercase' }}>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Date</th>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Activité</th>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Type</th>
@@ -299,9 +299,9 @@ export default function AdminMissingPrestations() {
                     const isSending = sendingKey === key
                     return (
                       <tr key={key} style={{ borderTop: idx > 0 ? '1px solid #f1f5f9' : undefined, background: item.last_sent_at ? '#fafffe' : undefined }}>
-                        <td style={{ padding: '12px 20px', fontSize: 14, color: '#1e293b', fontFamily: 'monospace' }}>{item.date}</td>
-                        <td style={{ padding: '12px 20px', fontSize: 14, color: '#475569' }}>{item.activity_name || '–'}</td>
-                        <td style={{ padding: '12px 20px', fontSize: 14, color: '#475569' }}>{item.pay_type || '–'}</td>
+                        <td style={{ padding: '12px 20px', fontSize: 14, color:'var(--text)', fontFamily: 'monospace' }}>{item.date}</td>
+                        <td style={{ padding: '12px 20px', fontSize: 14, color:'var(--text-secondary)' }}>{item.activity_name || '–'}</td>
+                        <td style={{ padding: '12px 20px', fontSize: 14, color:'var(--text-secondary)' }}>{item.pay_type || '–'}</td>
                         <td style={{ padding: '12px 20px', textAlign: 'center' }}>{urgencyBadge(item.days_ago)}</td>
                         <td style={{ padding: '12px 20px' }}>
                           {item.last_sent_at ? lastSentBadge(item.last_sent_at, item.last_sent_by) : <span style={{ color: '#d1d5db', fontSize: 13 }}>—</span>}
@@ -333,16 +333,16 @@ export default function AdminMissingPrestations() {
       {!loading && items.length > 0 && groupBy === 'date' && (
         <div>
           {groupByDate(items).map(({ date, rows }) => (
-            <div key={date} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, marginBottom: 20, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-              <div style={{ background: '#f8fafc', padding: '12px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 700, color: '#1e293b', fontSize: 15, fontFamily: 'monospace' }}>{date}</span>
+            <div key={date} style={{ background:'var(--card)', border: '1px solid #e2e8f0', borderRadius: 10, marginBottom: 20, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+              <div style={{ background:'var(--row-alt)', padding: '12px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 700, color:'var(--text)', fontSize: 15, fontFamily: 'monospace' }}>{date}</span>
                 <span style={{ background: '#fee2e2', color: '#b91c1c', padding: '2px 10px', borderRadius: 12, fontSize: 13, fontWeight: 600 }}>
                   {rows.length} manquante{rows.length > 1 ? 's' : ''}
                 </span>
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr style={{ background: '#fafafa', fontSize: 12, color: '#94a3b8', textTransform: 'uppercase' }}>
+                  <tr style={{ background:'var(--row-alt)', fontSize: 12, color:'var(--muted)', textTransform: 'uppercase' }}>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Utilisateur</th>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Email</th>
                     <th style={{ padding: '10px 20px', textAlign: 'left', fontWeight: 600 }}>Activité</th>
@@ -357,11 +357,11 @@ export default function AdminMissingPrestations() {
                     const isSending = sendingKey === key
                     return (
                       <tr key={key} style={{ borderTop: idx > 0 ? '1px solid #f1f5f9' : undefined, background: item.last_sent_at ? '#fafffe' : undefined }}>
-                        <td style={{ padding: '12px 20px', fontSize: 14, color: '#1e293b', fontWeight: 600 }}>
+                        <td style={{ padding: '12px 20px', fontSize: 14, color:'var(--text)', fontWeight: 600 }}>
                           {item.last_name} {item.first_name}
                         </td>
-                        <td style={{ padding: '12px 20px', fontSize: 13, color: '#64748b' }}>{item.user_email}</td>
-                        <td style={{ padding: '12px 20px', fontSize: 14, color: '#475569' }}>{item.activity_name || item.pay_type || '–'}</td>
+                        <td style={{ padding: '12px 20px', fontSize: 13, color:'var(--muted)' }}>{item.user_email}</td>
+                        <td style={{ padding: '12px 20px', fontSize: 14, color:'var(--text-secondary)' }}>{item.activity_name || item.pay_type || '–'}</td>
                         <td style={{ padding: '12px 20px', textAlign: 'center' }}>{urgencyBadge(item.days_ago)}</td>
                         <td style={{ padding: '12px 20px' }}>
                           {item.last_sent_at ? lastSentBadge(item.last_sent_at, item.last_sent_by) : <span style={{ color: '#d1d5db', fontSize: 13 }}>—</span>}
@@ -390,7 +390,7 @@ export default function AdminMissingPrestations() {
       )}
 
       {loading && (
-        <div style={{ textAlign: 'center', padding: 60, color: '#94a3b8', fontSize: 16 }}>
+        <div style={{ textAlign: 'center', padding: 60, color:'var(--muted)', fontSize: 16 }}>
           Interrogation d'eBrigade et comparaison avec la base de données…
         </div>
       )}

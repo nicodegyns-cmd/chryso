@@ -1,4 +1,5 @@
 const { getPool } = require('../../../services/db')
+const { normalizeGardeSortieBreakdown } = require('../../../lib/gardeHours')
 
 export default async function handler(req, res){
   const pool = getPool()
@@ -14,6 +15,7 @@ export default async function handler(req, res){
       ebrigade_start_time = null,
       ebrigade_end_time = null,
       pay_type = '',
+      activity_id = null,
       analytic_id = null,
       analytic_code = null,
       analytic_name = null,
@@ -23,7 +25,7 @@ export default async function handler(req, res){
       travel_allowance = 0
     } = body
 
-    console.log('[estimate] RECEIVED INPUT:', { garde_hours, sortie_hours, overtime_hours, hours_actual, ebrigade_duration_hours, ebrigade_start_time, ebrigade_end_time, pay_type, analytic_name: body.analytic_name, analytic_id, analytic_code })
+    console.log('[estimate] RECEIVED INPUT:', { garde_hours, sortie_hours, overtime_hours, hours_actual, ebrigade_duration_hours, ebrigade_start_time, ebrigade_end_time, pay_type, activity_id, analytic_name: body.analytic_name, analytic_id, analytic_code })
 
     const round2 = v => Math.round((Number(v||0) + Number.EPSILON) * 100) / 100
     const parseTimeToMinutes = (value) => {
@@ -63,36 +65,13 @@ export default async function handler(req, res){
     }
 
     const normalizeBreakdown = () => {
-      const duration = inferDurationHours()
-      const garde = Number(garde_hours || 0)
-      const sortie = Number(sortie_hours || 0)
-      const overtime = Number(overtime_hours || 0)
-      const actual = Number(hours_actual || 0)
-
-      if (duration > 0 && garde === 0 && sortie > duration) {
-        return {
-          garde_hours: 0,
-          sortie_hours: duration,
-          overtime_hours: Math.round((sortie - duration) * 100) / 100,
-          hours_actual: actual,
-        }
-      }
-
-      if (duration > 0 && garde === 0 && sortie === 0 && actual > duration) {
-        return {
-          garde_hours: 0,
-          sortie_hours: 0,
-          overtime_hours: Math.round((actual - duration) * 100) / 100,
-          hours_actual: duration,
-        }
-      }
-
-      return {
-        garde_hours: garde,
-        sortie_hours: sortie,
-        overtime_hours: overtime,
-        hours_actual: actual,
-      }
+      return normalizeGardeSortieBreakdown({
+        durationHours: inferDurationHours(),
+        garde_hours,
+        sortie_hours,
+        overtime_hours,
+        hours_actual,
+      })
     }
 
     // Helper to extract name prefix before ' - ' or ' | ' or separator
@@ -111,9 +90,29 @@ export default async function handler(req, res){
 
     let allActs = []
 
+    // **PREFERRED: exact local activity id** (avoids picking another activity that shares the same eBrigade pattern)
+    const resolvedActivityId = Number(activity_id)
+    if (Number.isFinite(resolvedActivityId) && resolvedActivityId > 0) {
+      try {
+        const [byId] = await pool.query(
+          `SELECT id, analytic_name, pay_type, remuneration_infi, remuneration_med,
+                  remuneration_sortie_infi, remuneration_sortie_med,
+                  remuneration_overtime_infi, remuneration_overtime_med, date
+           FROM activities WHERE id = $1`,
+          [resolvedActivityId]
+        )
+        if (byId && byId.length > 0) {
+          allActs = byId
+          console.log('[estimate] ✓ Found via activity_id:', resolvedActivityId)
+        }
+      } catch (e) {
+        console.log('[estimate] activity_id lookup failed:', e.message)
+      }
+    }
+
     // **PRIMARY: Lookup by eBrigade NAME PREFIX** (most reliable)
     // If analytic_name is provided, extract prefix and match against eBrigade name mappings
-    if (analytic_name) {
+    if (allActs.length === 0 && analytic_name) {
       try {
         const namePrefix = extractNamePrefix(analytic_name)
         if (namePrefix) {
@@ -225,6 +224,7 @@ export default async function handler(req, res){
     const payLower = (pay_type || '').toLowerCase()
     const OT_MULT = 1
     let estInfi = 0, estMed = 0
+    let otAmtInfi = 0, otAmtMed = 0
     console.log('[estimate] RATE RESOLUTION:', { rateGardeInfi, rateGardeMed, rateSortieInfi, rateSortieMed, payLower, allActsLength: allActs.length })
     
     // If we have specific garde_hours and sortie_hours, always use them (Garde type)
@@ -240,20 +240,28 @@ export default async function handler(req, res){
       // If garde_hours=0, overtime is excess sortie → use sortie rate
       const otRateInfi = (effectiveGarde === 0 && sH > 0) ? rateSortieInfi : rateGardeInfi
       const otRateMed = (effectiveGarde === 0 && sH > 0) ? rateSortieMed : rateGardeMed
-      estInfi = (effectiveGarde * rateGardeInfi) + (sH * rateSortieInfi) + (oH * otRateInfi * OT_MULT)
-      estMed = (effectiveGarde * rateGardeMed) + (sH * rateSortieMed) + (oH * otRateMed * OT_MULT)
+      otAmtInfi = oH * otRateInfi * OT_MULT
+      otAmtMed = oH * otRateMed * OT_MULT
+      estInfi = (effectiveGarde * rateGardeInfi) + (sH * rateSortieInfi) + otAmtInfi
+      estMed = (effectiveGarde * rateGardeMed) + (sH * rateSortieMed) + otAmtMed
     } else if (payLower.includes('aps') || payLower.includes('rmp') || payLower.includes('reg')) {
       // APS/RMP/REG: hourly pay using the overtime (H. supp.) rate configured on the activity
-      estInfi = (normalizedBreakdown.hours_actual * rateOvertimeInfi) + (normalizedBreakdown.overtime_hours * rateOvertimeInfi * OT_MULT)
-      estMed = (normalizedBreakdown.hours_actual * rateOvertimeMed) + (normalizedBreakdown.overtime_hours * rateOvertimeMed * OT_MULT)
+      otAmtInfi = normalizedBreakdown.overtime_hours * rateOvertimeInfi * OT_MULT
+      otAmtMed = normalizedBreakdown.overtime_hours * rateOvertimeMed * OT_MULT
+      estInfi = (normalizedBreakdown.hours_actual * rateOvertimeInfi) + otAmtInfi
+      estMed = (normalizedBreakdown.hours_actual * rateOvertimeMed) + otAmtMed
     } else if (payLower.includes('permanence') || payLower.includes('sortie') || payLower.includes('astreinte')) {
       // For permanence-type activities use the sortie/permanence rates
-      estInfi = (normalizedBreakdown.hours_actual * rateSortieInfi) + (normalizedBreakdown.overtime_hours * rateSortieInfi * OT_MULT)
-      estMed = (normalizedBreakdown.hours_actual * rateSortieMed) + (normalizedBreakdown.overtime_hours * rateSortieMed * OT_MULT)
+      otAmtInfi = normalizedBreakdown.overtime_hours * rateSortieInfi * OT_MULT
+      otAmtMed = normalizedBreakdown.overtime_hours * rateSortieMed * OT_MULT
+      estInfi = (normalizedBreakdown.hours_actual * rateSortieInfi) + otAmtInfi
+      estMed = (normalizedBreakdown.hours_actual * rateSortieMed) + otAmtMed
     } else {
       // default: use garde rates for generic/unknown pay types (preserve previous behaviour)
-      estInfi = (normalizedBreakdown.hours_actual * rateGardeInfi) + (normalizedBreakdown.overtime_hours * rateGardeInfi * OT_MULT)
-      estMed = (normalizedBreakdown.hours_actual * rateGardeMed) + (normalizedBreakdown.overtime_hours * rateGardeMed * OT_MULT)
+      otAmtInfi = normalizedBreakdown.overtime_hours * rateGardeInfi * OT_MULT
+      otAmtMed = normalizedBreakdown.overtime_hours * rateGardeMed * OT_MULT
+      estInfi = (normalizedBreakdown.hours_actual * rateGardeInfi) + otAmtInfi
+      estMed = (normalizedBreakdown.hours_actual * rateGardeMed) + otAmtMed
     }
     console.log('[estimate] CALC BEFORE ROLE:', { estInfi, estMed, payLower })
 
@@ -278,9 +286,9 @@ export default async function handler(req, res){
     const isMed = resolvedRoles.includes('MED') || roleLow.includes('med') || roleLow.includes('médec') || roleLow.includes('doctor') || roleLow.includes('doc')
     const isInfi = resolvedRoles.includes('INFI') || roleLow.includes('infi') || roleLow.includes('infir') || roleLow.includes('infirm') || roleLow.includes('nurs')
     console.log('[estimate] ROLE DETECTION:', { resolvedRole, resolvedRoles, isMed, isInfi, estInfiBeforeRole: estInfi, estMedBeforeRole: estMed })
-    if (isMed) estInfi = 0
-    if (isInfi) estMed = 0
-    console.log('[estimate] FINAL CALC:', { estimated_infi: estInfi, estimated_med: estMed })
+    if (isMed) { estInfi = 0; otAmtInfi = 0 }
+    if (isInfi) { estMed = 0; otAmtMed = 0 }
+    console.log('[estimate] FINAL CALC:', { estimated_infi: estInfi, estimated_med: estMed, otAmtInfi, otAmtMed })
 
     const estimated_total = round2(estInfi + estMed + Number(expense_amount || 0) + Number(travel_allowance || 0))
 
@@ -292,6 +300,8 @@ export default async function handler(req, res){
       estimated_total,
       estimated_infi: round2(estInfi),
       estimated_med: round2(estMed),
+      overtime_amount_infi: round2(otAmtInfi),
+      overtime_amount_med: round2(otAmtMed),
       resolved_role: resolvedRole || null,
       resolved_roles: resolvedRoles,
       isMed: !!isMed,

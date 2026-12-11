@@ -2,6 +2,57 @@ import React, { useEffect, useState } from 'react'
 import { useRouter } from 'next/router'
 import AdminHeader from '../components/AdminHeader'
 import UserSidebar from '../components/UserSidebar'
+import { useAuthenticatedBlobUrl, openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
+
+function RibPreviewModal({ ribViewer, onClose, onError }) {
+  const previewUrl = ribViewer?.rib_id ? `/api/documents/serve?id=${ribViewer.rib_id}` : null
+  const { blobUrl, loading, error } = useAuthenticatedBlobUrl(previewUrl)
+
+  async function handleDownload() {
+    if (!previewUrl) return
+    try {
+      await openAuthenticatedUrl(previewUrl)
+    } catch (e) {
+      onError?.(e.message || 'Impossible d\'ouvrir le document')
+    }
+  }
+
+  return (
+    <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1200}} onClick={onClose}>
+      <div style={{background:'#fff',borderRadius:10,width:'95%',maxWidth:900,maxHeight:'92vh',display:'flex',flexDirection:'column',overflow:'hidden'}} onClick={e => e.stopPropagation()}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'16px 20px',borderBottom:'1px solid #e5e7eb'}}>
+          <div>
+            <strong style={{fontSize:16}}>🧾 RIB — {(ribViewer.first_name||'')+' '+(ribViewer.last_name||'')}</strong>
+            {ribViewer.company && <span style={{marginLeft:12,color:'#6b7280',fontSize:14}}>🏢 {ribViewer.company}</span>}
+          </div>
+          <div style={{display:'flex',gap:8,alignItems:'center'}}>
+            <button type="button" onClick={handleDownload} style={{padding:'6px 12px',background:'#6b7280',color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontSize:14}}>Télécharger</button>
+            <button onClick={onClose} style={{border:'none',background:'transparent',fontSize:22,cursor:'pointer',lineHeight:1}}>✕</button>
+          </div>
+        </div>
+        <div style={{flex:1,minHeight:'75vh',background:'#f9fafb',position:'relative'}}>
+          {loading && (
+            <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'#6b7280'}}>
+              Chargement de l&apos;aperçu…
+            </div>
+          )}
+          {error && !loading && (
+            <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'#dc2626',padding:20,textAlign:'center'}}>
+              {error}
+            </div>
+          )}
+          {blobUrl && !loading && (
+            <iframe
+              src={blobUrl}
+              style={{width:'100%',height:'100%',border:'none',minHeight:'75vh'}}
+              title="RIB"
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function PrestatairesPage(){
   const router = useRouter()
@@ -23,10 +74,10 @@ export default function PrestatairesPage(){
       
       async function checkStatus() {
         try {
-          const res = await fetch('/api/admin/users')
+          const res = await fetch('/api/user/me')
+          if (!res.ok) return
           const data = await res.json()
-          const list = data.users || []
-          const me = list.find((u) => (u.email || '').toLowerCase() === email.toLowerCase())
+          const me = data.user
           
           if (!me) return
           
@@ -79,7 +130,12 @@ export default function PrestatairesPage(){
 
         <div style={{marginTop:12}}>
           <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:12}}>
-            <input placeholder="Recherche par email, nom ou société" value={query} onChange={e=>setQuery(e.target.value)} style={{padding:8,borderRadius:8,border:'1px solid #e5e7eb',minWidth:320}} />
+            <input
+              placeholder={userRole === 'comptabilite' ? 'Recherche par nom ou société' : 'Recherche par email, nom ou société'}
+              value={query}
+              onChange={e=>setQuery(e.target.value)}
+              style={{padding:8,borderRadius:8,border:'1px solid #e5e7eb',minWidth:320}}
+            />
             <button onClick={load} className="primary" style={{padding:'8px 12px',borderRadius:8}}>Rafraîchir</button>
           </div>
 
@@ -137,8 +193,12 @@ export default function PrestatairesPage(){
             <div style={{marginBottom:24}}>
               <h3 style={{margin:'0 0 12px 0',fontSize:13,fontWeight:700,color:'#6b7280',textTransform:'uppercase',letterSpacing:'0.05em'}}>Informations personnelles</h3>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:16}}>
-                <div><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>Email</label><p style={{margin:0,fontSize:15,color:'#111827'}}>{ficheViewer.email}</p></div>
-                {ficheViewer.telephone && <div><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>Téléphone</label><p style={{margin:0,fontSize:15,color:'#111827'}}>{ficheViewer.telephone}</p></div>}
+                {userRole !== 'comptabilite' && (
+                  <div><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>Email</label><p style={{margin:0,fontSize:15,color:'#111827'}}>{ficheViewer.email}</p></div>
+                )}
+                {userRole !== 'comptabilite' && ficheViewer.telephone && (
+                  <div><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>Téléphone</label><p style={{margin:0,fontSize:15,color:'#111827'}}>{ficheViewer.telephone}</p></div>
+                )}
                 {ficheViewer.address && <div style={{gridColumn:'1/-1'}}><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>Adresse</label><p style={{margin:0,fontSize:15,color:'#111827'}}>{ficheViewer.address}</p></div>}
                 {ficheViewer.ninami && <div><label style={{display:'block',fontSize:12,fontWeight:600,color:'#9ca3af',textTransform:'uppercase',marginBottom:4}}>N'INAMI</label><p style={{margin:0,fontSize:15,color:'#111827',fontFamily:'monospace'}}>{ficheViewer.ninami}</p></div>}
               </div>
@@ -161,25 +221,10 @@ export default function PrestatairesPage(){
         </div>
       )}
       {ribViewer && (
-        <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1200}} onClick={() => setRibViewer(null)}>
-          <div style={{background:'#fff',borderRadius:10,width:'95%',maxWidth:900,maxHeight:'92vh',display:'flex',flexDirection:'column',overflow:'hidden'}} onClick={e => e.stopPropagation()}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'16px 20px',borderBottom:'1px solid #e5e7eb'}}>
-              <div>
-                <strong style={{fontSize:16}}>🧾 RIB — {(ribViewer.first_name||'')+' '+(ribViewer.last_name||'')}</strong>
-                {ribViewer.company && <span style={{marginLeft:12,color:'#6b7280',fontSize:14}}>🏢 {ribViewer.company}</span>}
-              </div>
-              <div style={{display:'flex',gap:8,alignItems:'center'}}>
-                <a href={`/api/documents/serve?id=${ribViewer.rib_id}`} download style={{padding:'6px 12px',background:'#6b7280',color:'#fff',borderRadius:6,textDecoration:'none',fontSize:14}}>Télécharger</a>
-                <button onClick={() => setRibViewer(null)} style={{border:'none',background:'transparent',fontSize:22,cursor:'pointer',lineHeight:1}}>✕</button>
-              </div>
-            </div>
-            <iframe
-              src={`/api/documents/serve?id=${ribViewer.rib_id}`}
-              style={{flex:1,border:'none',minHeight:'75vh'}}
-              title="RIB"
-            />
-          </div>
-        </div>
+        <RibPreviewModal
+          ribViewer={ribViewer}
+          onClose={() => setRibViewer(null)}
+        />
       )}
     </div>
   )

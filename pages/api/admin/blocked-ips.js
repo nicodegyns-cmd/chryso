@@ -1,5 +1,6 @@
 // pages/api/admin/blocked-ips.js
 import { getPool } from '../../../services/db'
+const { requireAdmin } = require('../../../services/apiAuth')
 
 export default async function handler(req, res) {
   const pool = getPool()
@@ -13,6 +14,8 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: err.message })
     }
   }
+
+  if (!requireAdmin(req, res)) return
 
   if (req.method === 'POST') {
     const { ip_address, reason, blocked_by } = req.body

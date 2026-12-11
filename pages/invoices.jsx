@@ -2,7 +2,80 @@ import React, { useEffect, useState } from 'react'
 import { useRouter } from 'next/router'
 import AdminHeader from '../components/AdminHeader'
 import UserSidebar from '../components/UserSidebar'
-import Link from 'next/link'
+import { openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
+
+const MONTHS_FR = [
+  'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+  'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+]
+
+function parseInvoiceDay(raw) {
+  if (!raw) return null
+  const s = String(raw).slice(0, 10)
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s)
+  if (m) {
+    return { year: Number(m[1]), month: Number(m[2]) - 1, day: Number(m[3]) }
+  }
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return null
+  return { year: d.getFullYear(), month: d.getMonth(), day: d.getDate() }
+}
+
+/**
+ * 2 facturations / mois :
+ * - prestations en 1re quinzaine (générées en cours / début de période) → « Début [mois] »
+ * - prestations en 2e quinzaine (générées en début du mois suivant) → « Fin [mois] »
+ */
+function getInvoicePeriodLabel(inv) {
+  const prest = parseInvoiceDay(inv?.date_min || inv?.date)
+  if (prest) {
+    if (prest.day <= 15) return `Début ${MONTHS_FR[prest.month]}`
+    return `Fin ${MONTHS_FR[prest.month]}`
+  }
+
+  // Fallback archives disque : date = timestamp fichier ≈ génération
+  const created = parseInvoiceDay(inv?.created_at)
+  if (!created) return null
+  if (created.day <= 12) {
+    const prevMonth = created.month === 0 ? 11 : created.month - 1
+    return `Fin ${MONTHS_FR[prevMonth]}`
+  }
+  return `Début ${MONTHS_FR[created.month]}`
+}
+
+function InvoicePdfActions({ pdfUrl, compact = false }) {
+  const [busy, setBusy] = useState(false)
+
+  async function handle(action) {
+    if (!pdfUrl || busy) return
+    setBusy(true)
+    try {
+      await openAuthenticatedUrl(pdfUrl, {
+        download: action === 'download',
+        filename: 'facture.pdf',
+      })
+    } catch (e) {
+      alert(e.message || 'Impossible d\'ouvrir la facture')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const btnBase = compact
+    ? { padding: '6px 10px', borderRadius: 4, border: 'none', cursor: busy ? 'wait' : 'pointer', textDecoration: 'none', display: 'inline-block', fontSize: 12, fontWeight: 600, opacity: busy ? 0.7 : 1 }
+    : { padding: '6px 10px', borderRadius: 6, border: 'none', cursor: busy ? 'wait' : 'pointer', textDecoration: 'none', display: 'inline-block', opacity: busy ? 0.7 : 1 }
+
+  return (
+    <div style={{ display: 'flex', gap: compact ? 6 : 8 }}>
+      <button type="button" onClick={() => handle('view')} disabled={busy} style={{ ...btnBase, background: '#0366d6', color: '#fff' }}>
+        {busy ? '…' : (compact ? 'Voir' : 'Voir PDF')}
+      </button>
+      <button type="button" onClick={() => handle('download')} disabled={busy} style={{ ...btnBase, background: compact ? '#6b7280' : '#fff', color: compact ? '#fff' : '#111', border: compact ? 'none' : '1px solid #d1d5db' }}>
+        Télécharger
+      </button>
+    </div>
+  )
+}
 
 export default function InvoicesPage() {
   const router = useRouter()
@@ -22,25 +95,27 @@ export default function InvoicesPage() {
 
   // Check user status: onboarding > pending validation > full access
   useEffect(() => {
+    const storedRole = typeof window !== 'undefined' ? localStorage.getItem('role') : null
+    if (storedRole === 'dispatcheur') {
+      router.replace('/dispatcheur')
+      return
+    }
     const email = typeof window !== 'undefined' ? localStorage.getItem('email') : null
     if (email) {
       setUserEmail(email)
       
       async function checkStatus() {
         try {
-          const res = await fetch('/api/admin/users')
+          const res = await fetch('/api/user/me')
+          if (!res.ok) return
           const data = await res.json()
-          const list = data.users || []
-          const me = list.find((u) => (u.email || '').toLowerCase() === email.toLowerCase())
-          
+          const me = data.user
           if (!me) return
           
-          // Priority 1: If onboarding not complete, go to profile (only for INFI/MED roles)
-          const mustCompleteRoles = ['INFI', 'MED', 'infirmier', 'medecin']
+          const mustCompleteRoles = ['INFI', 'MED', 'dispatcheur', 'infirmier', 'medecin']
           if (me.must_complete_profile && mustCompleteRoles.some(r => me.role?.includes(r))) {
             router.push('/profile')
           }
-          // Priority 2: If onboarding complete but not active, show pending validation
           else if (!me.is_active) {
             router.push('/account-pending')
           }
@@ -79,77 +154,33 @@ export default function InvoicesPage() {
           return
         }
 
-        // Default: user view - fetch prestations for this user and keep those with pdf
+        // Factures : API unifiée (base + legacy + archives disque)
         const email = typeof window !== 'undefined' ? localStorage.getItem('email') : null
         if (!email) {
           setInvoices([])
           return
         }
-        const r = await fetch(`/api/prestations?email=${encodeURIComponent(email)}`)
-        if (!r.ok) throw new Error('Échec récupération')
-        const data = await r.json()
-        // keep only entries that have a generated PDF (pdf_url)
-        const rows = (data.prestations || []).filter(p => p.pdf_url).map(p => ({
-          id: p.id,
-          date: p.date,
-          pdf_url: p.pdf_url,
-          invoice_number: p.invoice_number || null,
-          request_ref: p.request_ref || null,
-          garde_hours: p.garde_hours || 0,
-          sortie_hours: p.sortie_hours || 0,
-          overtime_hours: p.overtime_hours || 0,
-          hours_actual: p.hours_actual || 0,
-          pay_type: p.pay_type || '',
-          analytic_id: p.analytic_id || null,
-          expense_amount: p.expense_amount || 0,
-          remuneration_infi: p.remuneration_infi != null ? Number(p.remuneration_infi) : null,
-          remuneration_med:  p.remuneration_med  != null ? Number(p.remuneration_med)  : null,
-          remuneration: p.remuneration != null ? Number(p.remuneration) : 0,
+
+        const apiRes = await fetch(`/api/user/invoices?email=${encodeURIComponent(email)}`)
+        if (!apiRes.ok) throw new Error('Échec récupération factures')
+        const data = await apiRes.json()
+        const rows = (data.invoices || []).map((inv) => ({
+          id: inv.id,
+          date: inv.date,
+          date_min: inv.date_min || null,
+          created_at: inv.created_at || null,
+          pdf_url: inv.pdf_url,
+          invoice_number: inv.invoice_number || null,
+          analytic_name: inv.analytic_name || null,
+          analytic_code: inv.analytic_code || null,
+          status: inv.status || '',
+          amount: parseFloat(inv.amount) || 0,
+          expense_amount: parseFloat(inv.expense_amount) || 0,
+          total: (parseFloat(inv.amount) || 0) + (parseFloat(inv.expense_amount) || 0),
+          prestation_ids: inv.prestation_ids,
+          source: inv.source,
         }))
-
-        // Use saved remuneration from DB (remuneration_infi/med) as the total amount
-        // This ensures the list shows the same amount as the generated PDF invoice
-        const withTotals = rows.map(rRow => {
-          // Determine role from localStorage to select correct remuneration column
-          const userRole = typeof window !== 'undefined' ? localStorage.getItem('role') : null
-          const roleLow = (userRole || '').toLowerCase()
-          const isMed = roleLow.includes('med') || roleLow.includes('médec') || roleLow.includes('doctor')
-          const isInfi = roleLow.includes('infi') || roleLow.includes('infir') || roleLow.includes('nurs')
-          let savedAmount
-          if (isMed) savedAmount = rRow.remuneration_med != null ? Number(rRow.remuneration_med) : null
-          else if (isInfi) savedAmount = rRow.remuneration_infi != null ? Number(rRow.remuneration_infi) : null
-          else {
-            const stored = (rRow.remuneration_infi != null ? Number(rRow.remuneration_infi) : 0) +
-                           (rRow.remuneration_med != null ? Number(rRow.remuneration_med) : 0)
-            savedAmount = stored > 0 ? stored : null
-          }
-          // Fallback to computed remuneration if stored values are null
-          const remu = savedAmount != null ? savedAmount : (Number(rRow.remuneration) || 0)
-          const expense = rRow.expense_amount != null ? Number(rRow.expense_amount) : 0
-          const total = remu + expense
-          return {...rRow, total}
-        })
-
-        // Dédupliquer par invoice_number — une seule facture par numéro
-        // Additionne les totaux de toutes les prestations du même numéro
-        const invoiceMap = new Map()
-        for (const row of withTotals) {
-          const key = row.invoice_number || ('no-num-' + (row.pdf_url || row.id))
-          if (!invoiceMap.has(key)) {
-            invoiceMap.set(key, { ...row })
-          } else {
-            const existing = invoiceMap.get(key)
-            // Garder le pdf_url et les infos de la ligne avec l'id le plus grand (la plus récente)
-            if ((row.id || 0) > (existing.id || 0)) {
-              const summedTotal = (existing.total || 0) + (row.total || 0)
-              invoiceMap.set(key, { ...row, total: summedTotal })
-            } else {
-              // Garder l'existant mais ajouter le montant de cette ligne
-              existing.total = (existing.total || 0) + (row.total || 0)
-            }
-          }
-        }
-        setInvoices(Array.from(invoiceMap.values()))
+        setInvoices(rows)
       }catch(e){ console.error(e); setInvoices([]) }
       finally{ setLoading(false) }
     }
@@ -250,10 +281,7 @@ export default function InvoicesPage() {
                               <td style={{padding:12}}>{inv.created_at ? new Date(inv.created_at).toLocaleDateString('fr-FR') : '-'}</td>
                               <td style={{padding:12}}><StatusBadge status={inv.status} /></td>
                               <td style={{padding:12, textAlign:'center'}}>
-                                <div style={{display:'flex',gap:6,justifyContent:'center'}}>
-                                  <a href={inv.pdf_url} target="_blank" rel="noreferrer" style={{padding:'6px 10px',background:'#3b82f6',color:'#fff',borderRadius:4,textDecoration:'none',display:'inline-block'}}>Voir</a>
-                                  <a href={inv.pdf_url} download style={{padding:'6px 10px',background:'#6b7280',color:'#fff',borderRadius:4,textDecoration:'none',display:'inline-block'}}>Télécharger</a>
-                                </div>
+                                {inv.pdf_url ? <InvoicePdfActions pdfUrl={inv.pdf_url} compact /> : <span style={{color:'#9ca3af'}}>—</span>}
                               </td>
                             </tr>
                           ))}
@@ -281,26 +309,47 @@ export default function InvoicesPage() {
                           if (dateTo && inv.date > dateTo) return false
                           return true
                         })
-                        .filter(Boolean).map(inv => (
-                          <div key={inv.id} className="card" style={{padding:12,display:'flex',flexDirection:'column',gap:8,justifyContent:'space-between'}}>
+                        .map((inv, idx) => {
+                          const periodLabel = getInvoicePeriodLabel(inv)
+                          return (
+                          <div key={inv.invoice_number || inv.id || `inv-${idx}`} className="card" style={{padding:12,display:'flex',flexDirection:'column',gap:8,justifyContent:'space-between'}}>
                             <div>
-                              <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}>
-                                <div style={{fontWeight:700,fontSize:16}}>{inv.invoice_number || ('REF '+(inv.request_ref || '#'+inv.id))}</div>
-                                <div style={{color:'#6b7280',fontSize:12}}>{inv.date ? inv.date.split('T')[0] : '-'}</div>
-                              </div>
-                              <div style={{marginTop:8,color:'#374151'}}>
-                                <div style={{fontSize:14}}>{inv.request_ref ? inv.request_ref : ('Demande #'+inv.id)}</div>
+                              <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8}}>
+                                <div style={{minWidth:0,flex:1}}>
+                                  <div style={{fontWeight:700,fontSize:16,color:'var(--text)'}}>{inv.invoice_number || ('#' + inv.id)}</div>
+                                  {inv.analytic_name ? (
+                                    <div style={{
+                                      marginTop: 6,
+                                      display: 'inline-block',
+                                      padding: '4px 10px',
+                                      borderRadius: 6,
+                                      background: 'var(--accent-soft, #eef2ff)',
+                                      border: '1px solid var(--border, #c7d2fe)',
+                                      fontSize: 13,
+                                      fontWeight: 700,
+                                      color: 'var(--text)',
+                                    }}>
+                                      {inv.analytic_name}
+                                    </div>
+                                  ) : null}
+                                  {periodLabel ? (
+                                    <div style={{marginTop:6,fontSize:12,color:'var(--muted)'}}>
+                                      {periodLabel}
+                                    </div>
+                                  ) : null}
+                                </div>
                               </div>
                             </div>
-                            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}>
-                              <div style={{fontWeight:700}}>{inv.total != null ? (Number(inv.total).toFixed(2)+' €') : '—'}</div>
-                              <div style={{display:'flex',gap:8}}>
-                                <a href={inv.pdf_url ? inv.pdf_url.replace(/^\/exports\//, '/api/exports/download?file=') : '#'} target="_blank" rel="noreferrer" style={{background:'#0366d6',color:'#fff',padding:'6px 10px',borderRadius:6,textDecoration:'none'}}>Voir PDF</a>
-                                <Link href={inv.pdf_url ? inv.pdf_url.replace(/^\/exports\//, '/api/exports/download?file=') : '#'} legacyBehavior><a style={{padding:'6px 10px',borderRadius:6,border:'1px solid #d1d5db',background:'#fff',textDecoration:'none'}}>Télécharger</a></Link>
-                              </div>
+                            <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:8}}>
+                              {inv.pdf_url ? (
+                                <InvoicePdfActions pdfUrl={inv.pdf_url} />
+                              ) : (
+                                <div style={{fontSize:12,color:'#92400e',fontWeight:600}}>PDF individuel indisponible</div>
+                              )}
                             </div>
                           </div>
-                      ))}
+                          )
+                      })}
                     </div>
                   </div>
                 )

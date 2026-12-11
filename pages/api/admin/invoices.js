@@ -1,7 +1,16 @@
-// pages/api/admin/invoices.js
-import { getPool } from '../../../services/db'
+// pages/api/admin/invoices.js — ADMIN facturation (pas de param email requis)
+const { getPool } = require('../../../services/db')
+const { buildInvoiceListSql } = require('../../../services/invoiceListQuery')
+const { findAllDiskArchiveInvoices } = require('../../../services/userInvoiceDiskFallback')
+const { enrichInvoicesWithAmounts } = require('../../../services/invoiceAmountEnricher')
 
-export default async function handler(req, res) {
+function toSortableDate(value) {
+  if (!value) return ''
+  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  return String(value).slice(0, 10)
+}
+
+async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' })
   }
@@ -10,77 +19,19 @@ export default async function handler(req, res) {
     const pool = getPool()
     const { status, period } = req.query
 
-    // Fetch from prestations table with pdf_url (new system)
-    // Group by (invoice_number, pdf_url) to avoid one row per prestation
-    const base = `
-      SELECT
-        MIN(p.id) AS id,
-        p.invoice_number,
-        p.pdf_url,
-        MIN(p.user_id) AS user_id,
-        MIN(p.analytic_id) AS analytic_id,
-        SUM(
-          CASE
-            -- If live activity rates exist, compute full total (garde + sortie + overtime) like the PDF generator
-            WHEN (COALESCE(act_rate.remuneration_infi, 0) > 0 OR COALESCE(act_rate.remuneration_med, 0) > 0)
-                 AND (COALESCE(p.garde_hours, 0) + COALESCE(p.sortie_hours, 0) + COALESCE(p.hours_actual, 0)) > 0 THEN
-              CASE WHEN u.role ILIKE '%MED%' THEN
-                (COALESCE(p.garde_hours, 0) + COALESCE(p.hours_actual, 0))
-                  * COALESCE(act_rate.remuneration_med, act_rate.remuneration_infi, 0)
-                + COALESCE(p.sortie_hours, 0)
-                  * COALESCE(act_rate.remuneration_sortie_med, act_rate.remuneration_sortie_infi, act_rate.remuneration_med, act_rate.remuneration_infi, 0)
-                + COALESCE(p.overtime_hours, 0)
-                  * COALESCE(act_rate.remuneration_med, act_rate.remuneration_infi, 0)
-              ELSE
-                (COALESCE(p.garde_hours, 0) + COALESCE(p.hours_actual, 0))
-                  * COALESCE(act_rate.remuneration_infi, act_rate.remuneration_med, 0)
-                + COALESCE(p.sortie_hours, 0)
-                  * COALESCE(act_rate.remuneration_sortie_infi, act_rate.remuneration_sortie_med, act_rate.remuneration_infi, act_rate.remuneration_med, 0)
-                + COALESCE(p.overtime_hours, 0)
-                  * COALESCE(act_rate.remuneration_infi, act_rate.remuneration_med, 0)
-              END
-            -- Fallback: use stored amount (remuneration_infi/med is a total)
-            ELSE
-              COALESCE(NULLIF(p.remuneration_infi, 0), p.remuneration_med, 0)
-          END
-        ) AS amount,
-        SUM(COALESCE(p.expense_amount, 0)) AS expense_amount,
-        MAX(p.status) AS status,
-        MAX(p.created_at) AS created_at,
-        MAX(p.date) AS date,
-        MIN(a.name) AS analytic_name,
-        MIN(a.code) AS analytic_code,
-        MIN(u.first_name) AS first_name,
-        MIN(u.last_name) AS last_name,
-        MIN(u.email) AS email,
-        MIN(u.company) AS company_name
-      FROM prestations p
-      LEFT JOIN users u ON p.user_id = u.id
-      LEFT JOIN analytics a ON p.analytic_id = a.id
-      LEFT JOIN LATERAL (
-        SELECT act.remuneration_infi, act.remuneration_med, act.remuneration_sortie_infi, act.remuneration_sortie_med
-        FROM activities act
-        WHERE act.analytic_id = p.analytic_id
-        ORDER BY act.date DESC
-        LIMIT 1
-      ) act_rate ON TRUE
-      WHERE p.pdf_url IS NOT NULL AND p.pdf_url != ''
-    `
+    const { sql: baseSql, params } = buildInvoiceListSql()
 
-    const clauses = []
-    const params = []
+    let sql = `SELECT * FROM (${baseSql}) inv WHERE 1=1`
+    const filterParams = [...params]
 
-    // Filter by status
     if (status && status !== 'tous') {
-      clauses.push('p.status = $' + (params.length + 1))
-      params.push(status)
+      filterParams.push(status)
+      sql += ` AND inv.status = $${filterParams.length}`
     }
 
-    // Filter by period
     if (period && period !== 'all') {
       const now = new Date()
       let startDate
-
       if (period === 'month') {
         startDate = new Date(now.getFullYear(), now.getMonth(), 1)
       } else if (period === 'quarter') {
@@ -89,22 +40,63 @@ export default async function handler(req, res) {
       } else if (period === 'year') {
         startDate = new Date(now.getFullYear(), 0, 1)
       }
-
       if (startDate) {
-        clauses.push('p.created_at >= $' + (params.length + 1))
-        params.push(startDate.toISOString())
+        filterParams.push(startDate.toISOString())
+        sql += ` AND inv.created_at >= $${filterParams.length}`
       }
     }
 
-    const where = clauses.length > 0 ? ` AND ${clauses.join(' AND ')}` : ''
-    const sql = `${base}${where} GROUP BY p.invoice_number, p.pdf_url ORDER BY MAX(p.date) DESC, MIN(p.id) DESC`
+    sql += ` ORDER BY inv.date DESC NULLS LAST, inv.id DESC`
 
-    const q = await pool.query(sql, params)
-    const invoices = q.rows || (Array.isArray(q[0]) ? q[0] : [])
+    const q = await pool.query(sql, filterParams)
+    const dbRows = q.rows || []
 
-    return res.status(200).json(invoices)
+    const existingNumbers = new Set(dbRows.map((r) => r.invoice_number).filter(Boolean))
+
+    const usersRes = await pool.query(
+      'SELECT id, email, first_name, last_name, company FROM users'
+    )
+    let diskRows = []
+    try {
+      diskRows = findAllDiskArchiveInvoices(existingNumbers, usersRes.rows || [])
+    } catch (diskErr) {
+      console.error('[api/admin/invoices] disk fallback error:', diskErr)
+    }
+
+    // Filtres status/period sur archives disque (côté JS)
+    let filteredDisk = diskRows
+    if (status && status !== 'tous') {
+      filteredDisk = filteredDisk.filter((r) => r.status === status)
+    }
+    if (period && period !== 'all') {
+      const now = new Date()
+      let startDate
+      if (period === 'month') startDate = new Date(now.getFullYear(), now.getMonth(), 1)
+      else if (period === 'quarter') {
+        const quarter = Math.floor(now.getMonth() / 3)
+        startDate = new Date(now.getFullYear(), quarter * 3, 1)
+      } else if (period === 'year') startDate = new Date(now.getFullYear(), 0, 1)
+      if (startDate) {
+        filteredDisk = filteredDisk.filter((r) => {
+          const d = toSortableDate(r.created_at || r.date)
+          return d >= toSortableDate(startDate)
+        })
+      }
+    }
+
+    const invoices = [...dbRows, ...filteredDisk].sort((a, b) => {
+      const da = toSortableDate(a.date || a.created_at)
+      const db = toSortableDate(b.date || b.created_at)
+      return db.localeCompare(da)
+    })
+
+    const enriched = await enrichInvoicesWithAmounts(pool, invoices)
+
+    return res.status(200).json(enriched)
   } catch (err) {
     console.error('[api/admin/invoices]', err)
     return res.status(500).json({ error: err.message })
   }
 }
+
+export default handler

@@ -14,14 +14,16 @@ export default function AccountPendingPage() {
       }
 
       try {
-        const res = await fetch('/api/admin/users')
+        const res = await fetch('/api/user/me')
+        if (!res.ok) return
         const data = await res.json()
-        const list = data.users || []
-        const me = list.find((u) => (u.email || '').toLowerCase() === email.toLowerCase())
+        const me = data.user
         if (me) {
           // If user is already validated and active, redirect to dashboard
-          if (me.is_active === 1) {
-            if (typeof window !== 'undefined') window.location.href = '/dashboard'
+          if (me.is_active === 1 || me.is_active === true) {
+            const role = typeof window !== 'undefined' ? localStorage.getItem('role') : null
+            if (role === 'dispatcheur') window.location.href = '/dispatcheur'
+            else window.location.href = '/dashboard'
             return
           }
           setUser(me)

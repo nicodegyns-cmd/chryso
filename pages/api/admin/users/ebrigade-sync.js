@@ -68,6 +68,7 @@ export default async function handler(req, res) {
         email: (ebUser.email || '').toLowerCase().trim(),
         firstName: (ebUser.firstname || ebUser.first_name || '').trim(),
         lastName: (ebUser.lastname || ebUser.last_name || '').trim(),
+        birthDate: (ebUser.birthdate || ebUser.birth_date || '').toString().slice(0, 10) || null,
         grade: (ebUser.grade || ebUser.fonction || ebUser.role_label || 'UNKNOWN').toUpperCase()
       }
 
@@ -136,20 +137,35 @@ export default async function handler(req, res) {
 
     // Now process all users efficiently
     for (const userData of usersToProcess) {
-      const { original, ebrigadeId, email, firstName, lastName } = userData
+      const { ebrigadeId, email, firstName, lastName, birthDate } = userData
 
       // Check 1: Already linked by eBrigadeId
       if (linkedByEbrigadeId.has(ebrigadeId)) {
+        if (birthDate) {
+          try {
+            await query(
+              `UPDATE users SET birth_date = COALESCE(birth_date, $1::date) WHERE liaison_ebrigade_id = $2`,
+              [birthDate, ebrigadeId]
+            )
+          } catch (_) { /* ignore */ }
+        }
         alreadyLinked.push({ email, firstName, lastName, ebrigadeId, status: 'already_linked' })
         continue
       }
 
       // Check 2: Email exists but not linked (will update)
       if (emailsNotLinked.has(email)) {
-        await query(
-          'UPDATE users SET liaison_ebrigade_id = $1 WHERE email = $2',
-          [ebrigadeId, email]
-        )
+        try {
+          await query(
+            'UPDATE users SET liaison_ebrigade_id = $1, birth_date = COALESCE(birth_date, $3::date) WHERE email = $2',
+            [ebrigadeId, email, birthDate]
+          )
+        } catch (_) {
+          await query(
+            'UPDATE users SET liaison_ebrigade_id = $1 WHERE email = $2',
+            [ebrigadeId, email]
+          )
+        }
         alreadyLinked.push({ email, firstName, lastName, ebrigadeId, status: 'linked_existing' })
         continue
       }
@@ -164,26 +180,50 @@ export default async function handler(req, res) {
       const invitationToken = crypto.randomBytes(32).toString('hex')
       const invitationExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
 
-      const result = await query(
-        `INSERT INTO users (email, first_name, last_name, liaison_ebrigade_id, onboarding_status, 
-         invitation_token, invitation_sent_at, invitation_expires_at, import_batch_id, is_active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-         RETURNING id, email, first_name, last_name`,
-        [
-          email,
-          firstName,
-          lastName,
-          ebrigadeId,
-          'pending_signup',
-          invitationToken,
-          new Date(),
-          invitationExpiresAt,
-          batchId,
-          0 // is_active uses integer 0, not false
-        ]
-      )
+      let newUser
+      try {
+        const result = await query(
+          `INSERT INTO users (email, first_name, last_name, liaison_ebrigade_id, onboarding_status,
+           invitation_token, invitation_sent_at, invitation_expires_at, import_batch_id, is_active, birth_date)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+           RETURNING id, email, first_name, last_name`,
+          [
+            email,
+            firstName,
+            lastName,
+            ebrigadeId,
+            'pending_signup',
+            invitationToken,
+            new Date(),
+            invitationExpiresAt,
+            batchId,
+            0,
+            birthDate || null,
+          ]
+        )
+        newUser = result.rows[0]
+      } catch (_) {
+        const result = await query(
+          `INSERT INTO users (email, first_name, last_name, liaison_ebrigade_id, onboarding_status,
+           invitation_token, invitation_sent_at, invitation_expires_at, import_batch_id, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING id, email, first_name, last_name`,
+          [
+            email,
+            firstName,
+            lastName,
+            ebrigadeId,
+            'pending_signup',
+            invitationToken,
+            new Date(),
+            invitationExpiresAt,
+            batchId,
+            0,
+          ]
+        )
+        newUser = result.rows[0]
+      }
 
-      const newUser = result.rows[0]
       toCreate.push({
         id: newUser.id,
         email: newUser.email,

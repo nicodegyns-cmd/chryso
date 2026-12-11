@@ -83,12 +83,12 @@ export default function ActivitiesTable(){
       <div style={{marginBottom:24}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16,marginBottom:16}}>
           <div>
-            <h2 style={{margin:'0 0 4px 0',fontSize:24,fontWeight:700,color:'#1f2937'}}>⚡ Activités</h2>
-            <p style={{margin:0,fontSize:13,color:'#6b7280'}}>Gestion des activités et rémunérations</p>
+            <h2 style={{margin:'0 0 4px 0',fontSize:24,fontWeight:700,color:'var(--text)'}}>⚡ Activités</h2>
+            <p style={{margin:0,fontSize:13,color:'var(--muted)'}}>Gestion des activités et rémunérations</p>
           </div>
           <button 
             className="primary" 
-            onClick={()=>setOpen(true)}
+            onClick={()=>{ setEditingItem(null); setOpen(true) }}
             style={{padding:'12px 24px',background:'linear-gradient(135deg, #10b981 0%, #059669 100%)',color:'white',border:'none',borderRadius:8,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
             onMouseEnter={(e) => e.target.style.transform = 'translateY(-2px)'}
             onMouseLeave={(e) => e.target.style.transform = 'translateY(0)'}
@@ -102,17 +102,17 @@ export default function ActivitiesTable(){
       {loading ? (
         <div style={{padding:32,textAlign:'center',color:'#9ca3af'}}>⏳ Chargement des activités...</div>
       ) : (
-        <div style={{borderRadius:12,border:'1px solid #e5e7eb',overflow:'hidden',boxShadow:'0 1px 3px rgba(0,0,0,0.1)'}}>
-          <table style={{width:'100%',borderCollapse:'collapse',background:'white'}}>
+        <div style={{borderRadius:12,border:'1px solid var(--border-strong)',overflow:'hidden',boxShadow:'var(--shadow)'}}>
+          <table style={{width:'100%',borderCollapse:'collapse',background:'var(--card)',color:'var(--text)'}}>
             <thead>
-              <tr style={{background:'linear-gradient(135deg, #f9fafb 0%, #f3f4f6 100%)',borderBottom:'2px solid #e5e7eb'}}>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Analytique</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Code</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Type</th>
-                <th style={{textAlign:'right',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Infi</th>
-                <th style={{textAlign:'right',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Médecin</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Date</th>
-                <th style={{textAlign:'center',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Actions</th>
+              <tr style={{background:'var(--thead-bg)',borderBottom:'2px solid var(--border-strong)'}}>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Analytique</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Code</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Type</th>
+                <th style={{textAlign:'right',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Infi</th>
+                <th style={{textAlign:'right',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Médecin</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Date</th>
+                <th style={{textAlign:'center',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -120,33 +120,33 @@ export default function ActivitiesTable(){
                 <tr 
                   key={it.id}
                   style={{
-                    borderBottom:'1px solid #e5e7eb',
-                    background:idx % 2 === 0 ? '#fff' : '#f9fafb',
+                    borderBottom:'1px solid var(--border-strong)',
+                    background:idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)',
                     transition:'all 0.2s'
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = '#f0fdf4'
+                    e.currentTarget.style.background = 'var(--row-hover)'
                     e.currentTarget.style.boxShadow = 'inset 3px 0 0 #10b981'
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.background = idx % 2 === 0 ? '#fff' : '#f9fafb'
+                    e.currentTarget.style.background = idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)'
                     e.currentTarget.style.boxShadow = 'none'
                   }}
                 >
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937',fontWeight:500}}>{it.analytic_name}</td>
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937',fontFamily:'monospace',fontWeight:600}}>{it.analytic_code}</td>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--text-secondary)',fontWeight:500}}>{it.analytic_name}</td>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--text-secondary)',fontFamily:'monospace',fontWeight:600}}>{it.analytic_code}</td>
                   <td style={{padding:'16px'}}>
                     <span style={{display:'inline-block',padding:'4px 10px',background:it.pay_type === 'Permanence' ? '#dbeafe' : it.pay_type === 'Garde' ? '#fecdd3' : '#dbeafe',color:it.pay_type === 'Permanence' ? '#0c4a6e' : it.pay_type === 'Garde' ? '#991b1b' : '#0c4a6e',borderRadius:4,fontSize:12,fontWeight:600}}>
                       {it.pay_type}
                     </span>
                   </td>
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937',textAlign:'right',fontWeight:500}}>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--text-secondary)',textAlign:'right',fontWeight:500}}>
                     {typeof it.remuneration_infi !== 'undefined' && it.remuneration_infi !== null ? Number(it.remuneration_infi).toFixed(2) + '€' : '-'}
                   </td>
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937',textAlign:'right',fontWeight:500}}>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--text-secondary)',textAlign:'right',fontWeight:500}}>
                     {typeof it.remuneration_med !== 'undefined' && it.remuneration_med !== null ? Number(it.remuneration_med).toFixed(2) + '€' : '-'}
                   </td>
-                  <td style={{padding:'16px',fontSize:13,color:'#6b7280'}}>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--muted)'}}>
                     {it.date ? new Date(it.date).toLocaleDateString('fr-FR') : '-'}
                   </td>
                   <td style={{padding:'16px',textAlign:'center'}}>

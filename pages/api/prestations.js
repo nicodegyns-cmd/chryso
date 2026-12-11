@@ -78,7 +78,7 @@ export default async function handler(req, res) {
                ) act_analytic ON true
                WHERE p.user_id = $1
                ORDER BY p.date DESC, p.id DESC
-               LIMIT 500`
+               LIMIT 5000`
     let rows
     try{
       const resRows = await pool.query(sql, [userId])
@@ -93,7 +93,7 @@ export default async function handler(req, res) {
                  LEFT JOIN analytics an ON p.analytic_id = an.id
                  WHERE p.user_id = $1
                  ORDER BY p.date DESC, p.id DESC
-                 LIMIT 500`
+                 LIMIT 5000`
       const res2 = await pool.query(fallback, [userId])
       rows = (res2 && res2.rows) ? res2.rows : []
     }

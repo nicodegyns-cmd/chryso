@@ -4,6 +4,7 @@
 // Elle sera incluse automatiquement dans le prochain export de facturation
 
 const { getPool } = require('../../../services/db')
+const { parseDecimal } = require('../../../lib/parseDecimal')
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -11,11 +12,14 @@ export default async function handler(req, res) {
   }
 
   const pool = getPool()
-  const { prestation_id, amount, reason } = req.body || {}
+  const { prestation_id, amount, reason, adjustment_type } = req.body || {}
 
   if (!prestation_id) return res.status(400).json({ error: 'prestation_id requis' })
-  if (!amount || Number(amount) <= 0) return res.status(400).json({ error: 'Le montant de l\'avoir doit être positif' })
-  if (!reason || !reason.trim()) return res.status(400).json({ error: 'La raison de l\'avoir est requise' })
+  const absAmount = Math.abs(parseDecimal(amount) || 0)
+  if (!absAmount || absAmount <= 0) return res.status(400).json({ error: 'Le montant doit être supérieur à 0' })
+  if (!reason || !reason.trim()) return res.status(400).json({ error: 'La raison est requise' })
+
+  const isComplement = adjustment_type === 'complement'
 
   try {
     // Fetch the original prestation
@@ -34,13 +38,14 @@ export default async function handler(req, res) {
     }
 
     const orig = origRes.rows[0]
-    const negAmount = -Math.abs(Number(amount))
+    const signedAmount = isComplement ? absAmount : -absAmount
+    const payType = isComplement ? 'REGULARISATION' : 'AVOIR'
     const today = new Date().toISOString().slice(0, 10)
 
     // Determine remuneration fields based on user role
     const isMed = (orig.user_role || '').toUpperCase().includes('MED')
-    const remuInfi = isMed ? null : negAmount
-    const remuMed = isMed ? negAmount : null
+    const remuInfi = isMed ? null : signedAmount
+    const remuMed = isMed ? signedAmount : null
 
     // Ensure avoir-related columns exist
     try { await pool.query("ALTER TABLE prestations ADD COLUMN IF NOT EXISTS is_avoir BOOLEAN DEFAULT FALSE") } catch (e) {}
@@ -52,10 +57,10 @@ export default async function handler(req, res) {
           remuneration_infi, remuneration_med,
           garde_hours, sortie_hours, hours_actual, overtime_hours,
           is_avoir, original_prestation_id, created_at, updated_at)
-       VALUES ($1, $2, $3, 'Envoyé à la facturation', 'AVOIR', $4,
+       VALUES ($1, $2, $3, 'Envoyé à la facturation', $8, $4,
                $5, $6,
                0, 0, 0, 0,
-               TRUE, $7, NOW(), NOW())
+               $9, $7, NOW(), NOW())
        RETURNING id`,
       [
         orig.user_id,
@@ -65,17 +70,23 @@ export default async function handler(req, res) {
         remuInfi,
         remuMed,
         prestation_id,
+        payType,
+        !isComplement,
       ]
     )
 
     const newId = insertRes.rows[0].id
-    console.log(`[create-avoir] Avoir #${newId} créé pour prestation #${prestation_id}, montant: ${negAmount}€, raison: ${reason}`)
+    const label = isComplement ? 'Complément' : 'Avoir'
+    console.log(`[create-avoir] ${label} #${newId} pour prestation #${prestation_id}, montant: ${signedAmount}€`)
 
     return res.status(200).json({
       success: true,
       avoir_id: newId,
-      amount: negAmount,
-      message: `Avoir créé avec succès (prestation #${newId}, ${negAmount}€). Il apparaîtra dans le prochain export de facturation.`
+      amount: signedAmount,
+      adjustment_type: isComplement ? 'complement' : 'avoir',
+      message: isComplement
+        ? `Complément créé (prestation #${newId}, +${absAmount.toFixed(2)}€). Il sera ajouté sur la prochaine facture.`
+        : `Avoir créé (prestation #${newId}, -${absAmount.toFixed(2)}€). Il sera déduit sur la prochaine facture.`,
     })
   } catch (e) {
     console.error('[create-avoir] error:', e.message)

@@ -44,6 +44,15 @@ function parseEbrigadeDate(value) {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
 }
 
+function formatIsoDate(value) {
+  const d = parseEbrigadeDate(value)
+  if (!d) return String(value || '').slice(0, 10)
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(d.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 export default async function handler(req, res){
   // Prevent caching for this endpoint
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
@@ -67,13 +76,15 @@ export default async function handler(req, res){
     // Load mappings from database (NAME-BASED matching)
     let mappings = []
     try {
+      await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS enable_travel_allowance BOOLEAN NOT NULL DEFAULT FALSE`).catch(() => {})
       const mappingsResult = await pool.query(`
         SELECT 
           nam.ebrigade_analytic_name_pattern as ebrigade_analytic_name,
           nam.activity_id as local_activity_id,
           a.id,
           a.analytic_id as activity_analytic_id,
-          a.hour_entry_type
+          a.hour_entry_type,
+          COALESCE(a.enable_travel_allowance, FALSE) AS enable_travel_allowance
         FROM activity_ebrigade_name_mappings nam
         LEFT JOIN activities a ON nam.activity_id = a.id
       `)
@@ -84,7 +95,7 @@ export default async function handler(req, res){
       // Continue without mappings
     }
 
-    const userResult = await pool.query('SELECT id, liaison_ebrigade_id FROM users WHERE email = $1', [email])
+    const userResult = await pool.query('SELECT id, liaison_ebrigade_id FROM users WHERE LOWER(TRIM(email)) = LOWER(TRIM($1))', [email])
     const user = userResult.rows?.[0]
 
     console.log('[activities] User query result:', userResult.rows)
@@ -181,9 +192,12 @@ export default async function handler(req, res){
         console.warn('[activities] Available mappings:', mappings.map(m => m.ebrigade_analytic_name).slice(0, 5))
       }
       
-      return {
-        id: `ebrig_${user.liaison_ebrigade_id}_${p.E_CODE}-${p.EH_DATE_DEBUT}-${p.P_ID}`,
-        date: p.EH_DATE_DEBUT,
+        const slotDate = formatIsoDate(p.EH_DATE_DEBUT)
+        const slotStart = String(p.EH_DEBUT || '').slice(0, 5)
+        const slotEnd = String(p.EH_FIN || '').slice(0, 5)
+        return {
+        id: `ebrig_${user.liaison_ebrigade_id}_${p.E_CODE}_${slotDate}_${slotStart}_${slotEnd}`,
+        date: slotDate,
         startTime: p.EH_DEBUT,
         endTime: p.EH_FIN,
         duration: resolveDurationHours(p.EP_DUREE, p.EH_DEBUT, p.EH_FIN),
@@ -193,6 +207,7 @@ export default async function handler(req, res){
         activity: p.E_LIBELLE,
         pay_type: p.TE_LIBELLE || 'Garde',
         hour_entry_type: mapping?.hour_entry_type || null,  // Configured layout override from activity
+        enable_travel_allowance: !!mapping?.enable_travel_allowance,
         status: 'À saisir',
         isActivity: true,
         ebrigade_analytic_name: p.E_LIBELLE,
@@ -211,31 +226,25 @@ export default async function handler(req, res){
         let existingPrestationResult = null
         
         if (activity.analytic_code) {
-          // Strategy 1: Match by E_CODE (most specific — avoids cross-activity collisions on same date).
-          // activity.analytic_code = eBrigade E_CODE; saved as ebrigade_activity_code on prestations.
+          // Une activité eBrigade n'est masquée que par une prestation du MÊME code.
+          // Deux activités le même jour (garde + permanence) partagent souvent l'analytic_id :
+          // ce n'est pas un doublon.
           existingPrestationResult = await pool.query(
-            `SELECT id FROM prestations
+            `SELECT id, ebrigade_start_time FROM prestations
              WHERE user_id = $1
              AND date = $2
              AND ebrigade_activity_code = $3
-             AND status != 'Envoyé à la facturation'
-             LIMIT 1`,
+             AND COALESCE(status, '') != 'Annulé'`,
             [user.id, activity.date, activity.analytic_code]
           )
-          // Fallback: if no prestation found by E_CODE, check by analytic_id for prestations
-          // that were saved before ebrigade_activity_code was stored (no E_CODE on prestation).
-          if ((!existingPrestationResult.rows || existingPrestationResult.rows.length === 0) && activity.analytic_id) {
-            existingPrestationResult = await pool.query(
-              `SELECT id FROM prestations
-               WHERE user_id = $1
-               AND date = $2
-               AND analytic_id = $3
-               AND (ebrigade_activity_code IS NULL OR ebrigade_activity_code = '')
-               AND status != 'Envoyé à la facturation'
-               LIMIT 1`,
-              [user.id, activity.date, activity.analytic_id]
-            )
-          }
+          const wantedStart = String(activity.startTime || '').slice(0, 5)
+          const rows = existingPrestationResult.rows || []
+          const covers = rows.some((row) => {
+            const savedStart = String(row.ebrigade_start_time || '').slice(0, 5)
+            if (wantedStart && savedStart) return savedStart === wantedStart
+            return true
+          })
+          if (!covers) existingPrestationResult = { rows: [] }
         } else if (activity.analytic_id) {
           // Strategy 2: No E_CODE available — match by analytic_id only
           existingPrestationResult = await pool.query(
@@ -243,7 +252,7 @@ export default async function handler(req, res){
              WHERE user_id = $1
              AND date = $2
              AND analytic_id = $3
-             AND status != 'Envoyé à la facturation'
+             AND COALESCE(status, '') != 'Annulé'
              LIMIT 1`,
             [user.id, activity.date, activity.analytic_id]
           )
@@ -254,7 +263,7 @@ export default async function handler(req, res){
              WHERE p.user_id = $1
              AND p.date = $2
              AND (p.ebrigade_activity_code = $3 OR p.ebrigade_activity_name = $4)
-             AND p.status != 'Envoyé à la facturation'
+             AND COALESCE(p.status, '') != 'Annulé'
              LIMIT 1`,
             [user.id, activity.date, activity.analytic_code, activity.activity]
           )

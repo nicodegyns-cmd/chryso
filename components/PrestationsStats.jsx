@@ -82,7 +82,7 @@ export default function PrestationsStats({ email, role }){
         <div className="small-muted">Erreur: {error}</div>
       ) : (
         <div style={{display:'flex',gap:12,flexWrap:'wrap'}}>
-          <div style={{flex:'1 1 320px',background:'#fff',padding:16,borderRadius:8,border:'1px solid #eef2f7'}}>
+          <div style={{flex:'1 1 320px',background:'var(--card)',padding:16,borderRadius:8,border:'1px solid #eef2f7'}}>
             <div className="small-muted">Total facturé</div>
               <div style={{fontSize:26,fontWeight:800,color:'#111'}}>{(invoiceTotal || 0).toFixed(2)} EUR</div>
           </div>

@@ -157,7 +157,7 @@ export default function MonthlyTrendChart() {
   }
 
   const btnBase = { padding: '7px 12px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600 }
-  const selectStyle = { padding: '7px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background: '#fff' }
+  const selectStyle = { padding: '7px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background:'var(--card)' }
 
   // Summary stats
   const totals = useMemo(() => {
@@ -173,7 +173,7 @@ export default function MonthlyTrendChart() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
       {/* Controls */}
-      <div style={{ padding: 16, background: '#f9fafb', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+      <div style={{ padding: 16, background:'var(--row-alt)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
 
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -234,8 +234,8 @@ export default function MonthlyTrendChart() {
 
       {/* SVG Line Chart */}
       {!loading && series.length > 0 && (
-        <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', padding: '20px 16px' }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#1f2937', marginBottom: 2 }}>
+        <div style={{ background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb', padding: '20px 16px' }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color:'var(--text)', marginBottom: 2 }}>
             Évolution mensuelle — {year}
           </div>
           <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 16 }}>
@@ -344,7 +344,7 @@ export default function MonthlyTrendChart() {
               {series.map((s, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                   <div style={{ width: 28, height: 3, background: s.color, borderRadius: 2 }} />
-                  <span style={{ fontSize: 12, color: '#374151' }}>{s.name}</span>
+                  <span style={{ fontSize: 12, color:'var(--text-secondary)' }}>{s.name}</span>
                 </div>
               ))}
             </div>
@@ -354,14 +354,14 @@ export default function MonthlyTrendChart() {
 
       {/* Monthly breakdown table */}
       {!loading && chartData && (
-        <div style={{ background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'hidden' }}>
-          <div style={{ padding: '12px 20px', borderBottom: '1px solid #f3f4f6', fontSize: 13, fontWeight: 700, color: '#1f2937' }}>
+        <div style={{ background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'hidden' }}>
+          <div style={{ padding: '12px 20px', borderBottom: '1px solid #f3f4f6', fontSize: 13, fontWeight: 700, color:'var(--text)' }}>
             Détail par mois — {year}
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#f9fafb' }}>
+                <tr style={{ background:'var(--row-alt)' }}>
                   {['Mois', 'Prestations', 'Heures', 'Montant'].map((h, i) => (
                     <th key={h} style={{
                       padding: '9px 16px', textAlign: i === 0 ? 'left' : 'right',

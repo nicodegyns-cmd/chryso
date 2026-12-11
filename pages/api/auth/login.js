@@ -1,5 +1,7 @@
 import { verifyUser } from '../../../services/userStore'
 import { query as dbQuery, getPool } from '../../../services/db'
+const { signToken } = require('../../../services/apiAuth')
+const { getClientIp } = require('../../../lib/clientIp')
 
 export default async function handler(req, res) {
   console.log('[api/login] handler start', req.method)
@@ -10,7 +12,7 @@ export default async function handler(req, res) {
   // Check blocked IPs at login
   try {
     const pool = getPool()
-    const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim()
+    const clientIp = getClientIp(req)
     if (clientIp) {
       const ipCheck = await pool.query('SELECT 1 FROM blocked_ips WHERE ip_address = $1 LIMIT 1', [clientIp])
       const ipRows = ipCheck.rows || ipCheck[0] || []
@@ -24,7 +26,21 @@ export default async function handler(req, res) {
     console.log('[api/login] verifying user', email)
     const user = await verifyUser(String(email).trim().toLowerCase(), password)
     console.log('[api/login] verifyUser returned', !!user)
-    if (!user) return res.status(401).json({ error: 'Invalid credentials' })
+    if (!user) {
+      try {
+        const { insertSecurityEvent, getClientIp } = require('../../../services/securityEventsBackend')
+        await insertSecurityEvent({
+          eventType: 'login_failed',
+          ipAddress: getClientIp(req),
+          userAgent: req.headers['user-agent'] || '',
+          method: 'POST',
+          path: '/api/auth/login',
+          emailAttempted: String(email).trim().toLowerCase(),
+          extra: { reason: 'invalid_credentials' },
+        })
+      } catch (_) {}
+      return res.status(401).json({ error: 'Invalid credentials' })
+    }
 
     // If account not active yet, allow login only when user must complete profile
     // (first-login with temporary password). Otherwise block access.
@@ -50,7 +66,7 @@ export default async function handler(req, res) {
     }
 
     // Normalize roles (the `role` column can be comma-separated)
-    const raw = dbRoles.length > 0 ? dbRoles.join(',') : (user.role || 'user')
+    const raw = [user.role || '', dbRoles.join(',')].filter(Boolean).join(',')
     console.log('[api/login] raw role value:', raw)
     const parts = String(raw).split(/[,;\s]+/).map(p => (p || '').trim()).filter(p => p.length > 0)
     console.log('[api/login] role parts after split:', parts)
@@ -59,10 +75,11 @@ export default async function handler(req, res) {
       const low = (r || '').toString().toLowerCase().trim()
       if (!low) return null
       if (low.includes('infi') || low.includes('infirm')) return 'INFI'
-      if (low.includes('med')) return 'MED'
+      if (low.includes('dispatch')) return 'dispatcheur'
+      if (low.includes('moder')) return 'moderator'
+      if (low.includes('med') || low.includes('médec')) return 'MED'
       if (low === 'admin') return 'admin'
       if (low === 'comptabilite' || low.includes('comptab')) return 'comptabilite'
-      if (low.includes('moder')) return 'moderator'
       if (low === 'pharmacien' || low.includes('pharmac')) return 'pharmacien'
       if (low === 'user') return 'user'
       // Default to 'user' for unrecognized roles instead of silently dropping them
@@ -77,7 +94,7 @@ export default async function handler(req, res) {
 
     // Log successful login to login_history
     try {
-      const ip = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim()
+      const ip = getClientIp(req)
       const ua = req.headers['user-agent'] || null
       // Fetch first_name/last_name (not returned by verifyUser)
       const pool = getPool()
@@ -92,13 +109,34 @@ export default async function handler(req, res) {
       console.warn('[api/login] Failed to log login history:', e.message)
     }
 
-    // In a real app you would sign a JWT or session; here we return a dev token
+    if (roles.some((r) => String(r).toLowerCase().includes('dispatch'))) {
+      try {
+        const { logDispatcherActivity } = require('../../../services/dispatcherActivity')
+        await logDispatcherActivity({
+          req,
+          user: { id: user.id, email: user.email, roles },
+          action: 'login',
+        })
+      } catch (e) {
+        console.warn('[api/login] dispatcher activity log', e.message)
+      }
+    }
+
+    let token
+    try {
+      token = signToken({ sub: user.id, email: user.email, role: active, roles })
+    } catch (e) {
+      console.error('[api/login] JWT sign failed — vérifiez JWT_SECRET:', e.message)
+      return res.status(500).json({ error: 'server_misconfigured', message: 'JWT_SECRET non configuré' })
+    }
+
     return res.status(200).json({
-      token: 'dev-token-' + Math.random().toString(36).slice(2, 10),
+      token,
       id: user.id,
       role: active,
       roles,
       email: user.email,
+      sessionEpoch: process.env.AUTH_EPOCH || '1',
       must_complete_profile: !!user.must_complete_profile,
       accepted_cgu: !!user.accepted_cgu,
       accepted_privacy: !!user.accepted_privacy,

@@ -11,11 +11,12 @@ export default function SendMessagePage() {
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState(null)
   const [error, setError] = useState(null)
   
   const [form, setForm] = useState({
-    recipientType: 'individual', // 'individual', 'role' ou 'customEmail'
+    recipientType: 'individual', // individual | customEmail | role | all
+    messageTemplate: 'custom', // custom | support_announcement
     selectedUser: '',
     selectedRole: '',
     customEmail: '',
@@ -53,20 +54,50 @@ export default function SendMessagePage() {
     loadUsers()
   }, [])
 
+  // Comptes éligibles (email valide, hors invitations supprimées)
+  const eligibleUsers = users.filter(u => {
+    const email = String(u.email || '').trim()
+    if (!email || !email.includes('@')) return false
+    const status = String(u.onboarding_status || '')
+    if (status === 'invited' || status === 'deleted') return false
+    return true
+  })
+
+  function applyTemplate(templateKey) {
+    if (templateKey === 'support_announcement') {
+      setForm(f => ({
+        ...f,
+        messageTemplate: templateKey,
+        subject: `${process.env.NEXT_PUBLIC_APP_NAME || 'Fénix'} — Mise à jour : contactez-nous via l'onglet Support`,
+        message: `La mise à jour de la plateforme est terminée.
+
+IMPORTANT : à partir de maintenant, toute demande de support doit être effectuée via l'onglet « Support » dans l'interface (${process.env.NEXT_PUBLIC_APP_URL || 'https://fenix.nexio7.be'}/support).
+
+Les messages envoyés directement à la boîte mail support ne seront plus traités.
+
+Merci pour votre collaboration.`,
+      }))
+    } else {
+      setForm(f => ({ ...f, messageTemplate: 'custom' }))
+    }
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setSending(true)
     setError(null)
-    setSuccess(false)
+    setSuccess(null)
 
     try {
-      if (!form.subject?.trim()) {
-        setError('Le sujet est requis')
-        return
-      }
-      if (!form.message?.trim()) {
-        setError('Le message est requis')
-        return
+      if (form.messageTemplate !== 'support_announcement') {
+        if (!form.subject?.trim()) {
+          setError('Le sujet est requis')
+          return
+        }
+        if (!form.message?.trim()) {
+          setError('Le message est requis')
+          return
+        }
       }
       if (form.recipientType === 'individual' && !form.selectedUser) {
         setError('Veuillez sélectionner un utilisateur')
@@ -84,6 +115,16 @@ export default function SendMessagePage() {
         setError('Veuillez sélectionner un rôle')
         return
       }
+      if (form.recipientType === 'all') {
+        if (eligibleUsers.length === 0) {
+          setError('Aucun compte éligible trouvé')
+          return
+        }
+        const tpl = form.messageTemplate === 'support_announcement' ? '\n(Email HTML — annonce Support)' : ''
+        if (!confirm(`Envoyer ce message à ${eligibleUsers.length} compte(s) ?${tpl}\n\nCette action est irréversible.`)) {
+          return
+        }
+      }
 
       const res = await fetch('/api/admin/send-message', {
         method: 'POST',
@@ -93,6 +134,7 @@ export default function SendMessagePage() {
           recipientId: form.recipientType === 'individual' ? form.selectedUser : undefined,
           recipientRole: form.recipientType === 'role' ? form.selectedRole : undefined,
           customEmail: form.recipientType === 'customEmail' ? form.customEmail : undefined,
+          messageTemplate: form.messageTemplate,
           subject: form.subject,
           message: form.message,
         }),
@@ -104,13 +146,21 @@ export default function SendMessagePage() {
       }
 
       const data = await res.json()
-      setSuccess(true)
-      setForm({ recipientType: 'individual', selectedUser: '', selectedRole: '', customEmail: '', subject: '', message: '' })
+      setSuccess(data.message || 'Message(s) envoyé(s) avec succès!')
+      setForm({
+        recipientType: 'individual',
+        messageTemplate: 'custom',
+        selectedUser: '',
+        selectedRole: '',
+        customEmail: '',
+        subject: '',
+        message: '',
+      })
       setSearchQuery('')
       
       setTimeout(() => {
-        setSuccess(false)
-      }, 5000)
+        setSuccess(null)
+      }, 8000)
     } catch (err) {
       console.error('Send message failed:', err)
       setError(err.message || 'Erreur lors de l\'envoi du message')
@@ -157,7 +207,7 @@ export default function SendMessagePage() {
       <main className="admin-content" onClick={() => { if (sidebarOpen) setSidebarOpen(false) }}>
         <div className="admin-header">
           <h1>Envoyer un message</h1>
-          <div className="small-muted">Envoyez un email à un utilisateur ou à tous les utilisateurs d'un rôle</div>
+          <div className="small-muted">Envoyez un email à un utilisateur, un rôle, une adresse ou tous les comptes actifs</div>
         </div>
 
         <div className="admin-card card" style={{ maxWidth: 700 }}>
@@ -172,7 +222,7 @@ export default function SendMessagePage() {
                 marginBottom: 16,
                 fontSize: 14,
               }}>
-                ✅ Message(s) envoyé(s) avec succès!
+                ✅ {typeof success === 'string' ? success : 'Message(s) envoyé(s) avec succès!'}
               </div>
             )}
 
@@ -190,9 +240,33 @@ export default function SendMessagePage() {
               </div>
             )}
 
+            {/* Message template */}
+            <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>Modèle de message</span>
+              <select
+                value={form.messageTemplate}
+                onChange={(e) => applyTemplate(e.target.value)}
+                style={{
+                  padding: '10px 12px',
+                  border: '1px solid #d1d5db',
+                  borderRadius: 6,
+                  fontSize: 14,
+                  fontFamily: 'inherit',
+                }}
+              >
+                <option value="custom">Message personnalisé</option>
+                <option value="support_announcement">Annonce — Support in-app (mise à jour)</option>
+              </select>
+              {form.messageTemplate === 'support_announcement' && (
+                <div style={{ fontSize: 12, color: '#059669', marginTop: 6 }}>
+                  Email HTML au format Fénix — recommandé avec « Tous les comptes »
+                </div>
+              )}
+            </label>
+
             {/* Recipient Type Selection */}
             <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Type de destinataire</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>Type de destinataire</span>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                   <input
@@ -224,13 +298,41 @@ export default function SendMessagePage() {
                   />
                   <span style={{ fontSize: 14 }}>Par rôle</span>
                 </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                  <input
+                    type="radio"
+                    name="recipientType"
+                    value="all"
+                    checked={form.recipientType === 'all'}
+                    onChange={(e) => setForm({ ...form, recipientType: e.target.value, selectedUser: '', selectedRole: '', customEmail: '' })}
+                  />
+                  <span style={{ fontSize: 14, fontWeight: 600, color: '#1d4ed8' }}>
+                    Tous les comptes ({eligibleUsers.length})
+                  </span>
+                </label>
               </div>
             </label>
+
+            {form.recipientType === 'all' && (
+              <div style={{
+                padding: '12px 14px',
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                borderRadius: 8,
+                marginBottom: 20,
+                fontSize: 13,
+                color: '#1e40af',
+                lineHeight: 1.5,
+              }}>
+                <strong>Diffusion globale</strong> — {eligibleUsers.length} utilisateur{eligibleUsers.length !== 1 ? 's' : ''} avec une adresse email active recevront ce message.
+                Les comptes « invitation » ou sans email sont exclus.
+              </div>
+            )}
 
             {/* Individual User Selection - SEARCHABLE */}
             {form.recipientType === 'individual' && (
               <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>
                   Sélectionner un utilisateur
                   {selectedUserData && (
                     <span style={{ fontSize: 12, fontWeight: 400, color: '#6b7280', marginLeft: 8 }}>
@@ -267,7 +369,7 @@ export default function SendMessagePage() {
                       top: '100%',
                       left: 0,
                       right: 0,
-                      background: '#fff',
+                      background:'var(--card)',
                       border: '1px solid #d1d5db',
                       borderTop: 'none',
                       borderRadius: '0 0 6px 6px',
@@ -316,7 +418,7 @@ export default function SendMessagePage() {
                       top: '100%',
                       left: 0,
                       right: 0,
-                      background: '#fff',
+                      background:'var(--card)',
                       border: '1px solid #d1d5db',
                       borderTop: 'none',
                       borderRadius: '0 0 6px 6px',
@@ -335,7 +437,7 @@ export default function SendMessagePage() {
             {/* Custom Email Input */}
             {form.recipientType === 'customEmail' && (
               <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Adresse email *</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>Adresse email *</span>
                 <input
                   type="email"
                   value={form.customEmail}
@@ -359,7 +461,7 @@ export default function SendMessagePage() {
             {/* Role Selection */}
             {form.recipientType === 'role' && (
               <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Sélectionner un rôle</span>
+                <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>Sélectionner un rôle</span>
                 <select
                   value={form.selectedRole}
                   onChange={(e) => setForm({ ...form, selectedRole: e.target.value })}
@@ -389,17 +491,19 @@ export default function SendMessagePage() {
 
             {/* Subject */}
             <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Sujet *</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>Sujet *</span>
               <input
                 type="text"
                 value={form.subject}
                 onChange={(e) => setForm({ ...form, subject: e.target.value })}
                 placeholder="Ex: Mise à jour importante"
+                readOnly={form.messageTemplate === 'support_announcement'}
                 style={{
                   padding: '10px 12px',
                   border: '1px solid #d1d5db',
                   borderRadius: 6,
                   fontSize: 14,
+                  background: form.messageTemplate === 'support_announcement' ? '#f9fafb' : 'white',
                 }}
                 required
               />
@@ -407,12 +511,15 @@ export default function SendMessagePage() {
 
             {/* Message */}
             <label style={{ display: 'flex', flexDirection: 'column', marginBottom: 20 }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 8 }}>Message *</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color:'var(--text-secondary)', marginBottom: 8 }}>
+                {form.messageTemplate === 'support_announcement' ? 'Aperçu texte (email HTML envoyé automatiquement)' : 'Message *'}
+              </span>
               <textarea
                 value={form.message}
                 onChange={(e) => setForm({ ...form, message: e.target.value })}
                 placeholder="Écrivez votre message ici..."
                 rows={8}
+                readOnly={form.messageTemplate === 'support_announcement'}
                 style={{
                   padding: '12px',
                   border: '1px solid #d1d5db',
@@ -420,8 +527,9 @@ export default function SendMessagePage() {
                   fontSize: 14,
                   fontFamily: 'inherit',
                   resize: 'vertical',
+                  background: form.messageTemplate === 'support_announcement' ? '#f9fafb' : 'white',
                 }}
-                required
+                required={form.messageTemplate !== 'support_announcement'}
               />
               <div style={{ fontSize: 12, color: '#6b7280', marginTop: 6 }}>
                 {form.message.length} caractères
@@ -433,7 +541,15 @@ export default function SendMessagePage() {
               <button
                 type="button"
                 className="secondary"
-                onClick={() => setForm({ recipientType: 'individual', selectedUser: '', selectedRole: '', subject: '', message: '' })}
+                onClick={() => setForm({
+                  recipientType: 'individual',
+                  messageTemplate: 'custom',
+                  selectedUser: '',
+                  selectedRole: '',
+                  customEmail: '',
+                  subject: '',
+                  message: '',
+                })}
                 disabled={sending}
               >
                 Réinitialiser
@@ -441,12 +557,16 @@ export default function SendMessagePage() {
               <button
                 type="submit"
                 className="primary"
-                disabled={sending || !form.subject?.trim() || !form.message?.trim()}
+                disabled={sending || (form.messageTemplate === 'custom' && (!form.subject?.trim() || !form.message?.trim()))}
                 style={{
-                  opacity: (sending || !form.subject?.trim() || !form.message?.trim()) ? 0.6 : 1,
+                  opacity: (sending || (form.messageTemplate === 'custom' && (!form.subject?.trim() || !form.message?.trim()))) ? 0.6 : 1,
                 }}
               >
-                {sending ? 'Envoi en cours...' : '📧 Envoyer le message'}
+                {sending
+                  ? 'Envoi en cours...'
+                  : form.recipientType === 'all'
+                    ? `📧 Envoyer à ${eligibleUsers.length} compte(s)`
+                    : '📧 Envoyer le message'}
               </button>
             </div>
           </form>

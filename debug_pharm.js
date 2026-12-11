@@ -1,0 +1,5 @@
+const { getPool } = require('./services/db')
+const p = getPool()
+p.query("SELECT id, email, role, pharmacien_analytic_id FROM users WHERE LOWER(role) LIKE '%pharmac%' OR pharmacien_analytic_id IS NOT NULL LIMIT 10")
+  .then(r => { console.log(JSON.stringify(r.rows, null, 2)); process.exit() })
+  .catch(e => { console.error(e.message); process.exit(1) })

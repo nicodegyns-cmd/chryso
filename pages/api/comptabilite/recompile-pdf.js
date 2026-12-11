@@ -4,6 +4,7 @@
 // Mode regenerate=true : régénère depuis les données brutes (un PDF par analytique)
 
 const { getPool } = require('../../../services/db')
+const { calcGardeSortieAmounts, getStoredTotal, getGardeRate } = require('../../../services/invoiceLineCalc')
 const { PDFDocument } = require('pdf-lib')
 const puppeteer = require('puppeteer')
 const fs = require('fs')
@@ -34,17 +35,8 @@ function buildTableBody(userPrestations, invoiceDate) {
     let analyticTotal = 0
     for (const p of ag.items) {
       const isMed = (p.user_role || '').toUpperCase().includes('MED')
-      // combinedTotal = montant stocké = (garde_h × taux_garde) + (sortie_h × taux_sortie)
-      const combinedTotal = isMed
-        ? Number(p.remuneration_med || p.remuneration_infi || 0)
-        : Number(p.remuneration_infi || p.remuneration_med || 0)
-      // sortieRate = taux horaire de sortie (stocké depuis l'activité, non multiplié par les heures)
-      // Fallback sur act_sortie_infi/med si remuneration_sortie non renseigné sur la prestation
-      const sortieRate = isMed
-        ? (Number(p.remuneration_sortie_med) || Number(p.act_sortie_med) || Number(p.remuneration_sortie_infi) || Number(p.act_sortie_infi) || 0)
-        : (Number(p.remuneration_sortie_infi) || Number(p.act_sortie_infi) || Number(p.remuneration_sortie_med) || Number(p.act_sortie_med) || 0)
-      const gardeH = Number(p.garde_hours || 0)
-      const sortieH = Number(p.sortie_hours || 0)
+      const combinedTotal = getStoredTotal(p, isMed)
+      const { sAmtCalc, gAmtCalc, gardeUnitPrice, sortieRate, gardeH, sortieH } = calcGardeSortieAmounts(p, isMed)
       const overtimeH = Number(p.overtime_hours || 0)
       const expenses = Number(p.expense_amount || 0)
       const travelAllowance = Number(p.travel_allowance || 0)
@@ -57,17 +49,13 @@ function buildTableBody(userPrestations, invoiceDate) {
         tableBodyHtml += `<tr style="color:#dc2626"><td><strong>AVOIR</strong> — ${escHtml(p.comments || 'Avoir — correction')}</td><td></td><td></td><td style="color:#dc2626;font-weight:700">${fmt(avoirAmt)}€</td></tr>`
         analyticTotal += avoirAmt; continue
       }
-      // Part sortie du total : taux_sortie × sortie_h
-      const sAmtCalc = +(sortieRate * sortieH).toFixed(2)
-      // Part garde du total : combinedTotal - sAmtCalc (évite le double comptage)
-      const gAmtCalc = +(combinedTotal - sAmtCalc).toFixed(2)
-      const gardeUnitPrice = gardeH > 0 ? Number((gAmtCalc / gardeH).toFixed(2)) : 0
       const baseH = Number(p.hours_actual || 0)
-      const fallbackUnitPrice = baseH > 0 ? Number((combinedTotal / baseH).toFixed(2)) : 0
+      const effectiveTotal = gardeH > 0 || sortieH > 0 ? +(gAmtCalc + sAmtCalc).toFixed(2) : combinedTotal
+      const fallbackUnitPrice = baseH > 0 ? Number((effectiveTotal / baseH).toFixed(2)) : 0
       if (gardeH > 0 || sortieH > 0) {
-        if (gardeH > 0) { tableBodyHtml += `<tr><td>Prestation — ${prestDate} — ${codeRef}${ebrigadeSuffix} / Garde</td><td>${gardeH}</td><td>${fmt(gardeUnitPrice)}€</td><td>${fmt(gAmtCalc)}€</td></tr>`; analyticTotal += gAmtCalc }
+        if (gardeH > 0 && gAmtCalc !== 0) { tableBodyHtml += `<tr><td>Prestation — ${prestDate} — ${codeRef}${ebrigadeSuffix} / Garde</td><td>${gardeH}</td><td>${fmt(gardeUnitPrice)}€</td><td>${fmt(gAmtCalc)}€</td></tr>`; analyticTotal += gAmtCalc }
         if (sortieH > 0) { tableBodyHtml += `<tr><td>Prestation — ${prestDate} — ${codeRef}${ebrigadeSuffix} / Sortie</td><td>${sortieH}</td><td>${fmt(sortieRate)}€</td><td>${fmt(sAmtCalc)}€</td></tr>`; analyticTotal += sAmtCalc }
-        if (overtimeH > 0) { const oAmt = +(gardeUnitPrice * overtimeH).toFixed(2); tableBodyHtml += `<tr><td>Heures supplémentaires — ${prestDate} — ${codeRef}${ebrigadeSuffix}</td><td>${overtimeH}</td><td>${fmt(gardeUnitPrice)}€</td><td>${fmt(oAmt)}€</td></tr>`; analyticTotal += oAmt }
+        if (overtimeH > 0) { const otRate = gardeUnitPrice || getGardeRate(p, isMed); const oAmt = +(otRate * overtimeH).toFixed(2); tableBodyHtml += `<tr><td>Heures supplémentaires — ${prestDate} — ${codeRef}${ebrigadeSuffix}</td><td>${overtimeH}</td><td>${fmt(otRate)}€</td><td>${fmt(oAmt)}€</td></tr>`; analyticTotal += oAmt }
       } else {
         const lineAmt = +combinedTotal.toFixed(2)
         if (baseH > 0) {
@@ -102,8 +90,8 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
 body{font-family:'Helvetica Neue',Arial,sans-serif;color:#111;font-size:12px;margin:28px}
 .header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
 .left-brand{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
-.logo-wrap{width:200px;height:200px;display:flex;align-items:center;justify-content:center}
-.logo-wrap img{max-width:180px;max-height:180px;width:auto;height:auto;object-fit:contain}
+.logo-wrap{display:flex;align-items:flex-start;justify-content:flex-start;margin:0 0 6px -4px}
+.logo-wrap img{height:120px;width:auto;max-width:150px;object-fit:contain;display:block}
 .provider .name{font-weight:800;font-size:18px}.provider .meta{color:#444;margin-top:4px}
 .right-meta{text-align:right}.invoice-title{font-size:26px;font-weight:800;letter-spacing:0.6px}
 .invoice-ref{color:#444;margin-top:6px}.right-column{display:flex;flex-direction:column;align-items:flex-end}
@@ -120,6 +108,9 @@ table.items tfoot td{padding:8px;border:1px solid #ddd;background:#fff}
 tr.analytic-header td{background:#eef2ff;font-size:11px;padding:5px 8px;border-bottom:1px solid #c7d2fe}
 tr.subtotal td{background:#f9fafb;font-style:italic;font-size:11px}
 .footer{clear:both;margin-top:36px;font-size:11px;color:#666}
+.vat-exemption{margin-top:10px;font-size:10px;color:#444;line-height:1.4}
+.mandate-notice{margin-top:14px;padding-top:10px;border-top:1px solid #dbe3ef;font-size:10px;color:#334155;line-height:1.45}
+.mandate-notice .mandate-line{font-weight:700;color:#1e3a8a;margin-bottom:2px}
 </style></head><body>
 <div class="header"><div class="left-brand"><div class="logo-wrap"><img src="${logoDataUri}" alt="logo"/></div>
 <div class="provider"><div class="name">${escHtml(userName)}</div><div class="meta">${escHtml(userAddress)}</div><div class="meta">${escHtml(userBce)}</div><div class="meta">${escHtml(userAccount)}</div></div></div>
@@ -127,12 +118,14 @@ tr.subtotal td{background:#f9fafb;font-style:italic;font-size:11px}
 <div class="invoice-ref"><strong>${escHtml(invoiceNumber)}</strong> — ${escHtml(invoiceDate)}</div>
 ${analyticRef ? `<div class="invoice-ref small-muted">${escHtml(analyticRef)}</div>` : ''}
 ${analyticAccount ? `<div class="invoice-ref small-muted">Compte: ${escHtml(analyticAccount)}</div>` : ''}
-</div><div class="attention"><strong>Croix-Rouge de Belgique</strong><div>Medical Team Bruxelles Capitale</div><div>Rue Rempart des Moines 78, 1000 Bruxelles</div></div></div></div>
+</div><div class="attention"><strong>A L'attention de :</strong><div>Croix-Rouge de Belgique</div><div>Medical Team Bruxelles Capitale</div><div class="small-muted">Rue Rempart des Moines 78, 1000 Bruxelles</div><div>BE0406.729.809</div></div></div></div>
 <p class="objet"><strong>Objet :</strong> Prestations période du ${escHtml(dateMin)} au ${escHtml(dateMax)}</p>
 <table class="items"><thead><tr><th>Désignation</th><th>Nb d'heures</th><th>Prix/h</th><th>Montant HT</th></tr></thead>
 <tbody>${tableBodyHtml}</tbody>
 <tfoot><tr><td colspan="3" style="text-align:right">TVA</td><td>Non applicable</td></tr>
 <tr><td colspan="3" style="text-align:right;font-weight:700">TOTAL</td><td style="font-weight:700">${fmt(grandTotal)}€</td></tr></tfoot></table>
+<div class="vat-exemption">Exemption de TVA : Prestations de soins médicaux ou infirmiers à finalité thérapeutique – Article 44, § 1er, 1°, du Code de la TVA.</div>
+<div class="mandate-notice"><div class="mandate-line">SIRONA CONSULT SRL | Mandataire de facturation | BCE BE0776.698.596</div><div>Facture établie par Sirona Consult SRL, en qualité de mandataire, au nom et pour le compte du professionnel de santé identifié ci-dessus.</div></div>
 <div class="footer"><p>Prière de régler ce montant par virement bancaire sur le compte suivant : ${escHtml(userAccount)}</p>
 <p>En renseignant votre numéro de facture : <strong>${escHtml(invoiceNumber)}</strong> en communication.</p></div>
 </body></html>`
@@ -164,12 +157,14 @@ export default async function handler(req, res) {
           an.entite AS analytic_entite, an.analytic_type AS analytic_identifier,
           an.account_number AS analytic_account_number,
           COALESCE(act_r.remuneration_sortie_infi, 0) AS act_sortie_infi,
-          COALESCE(act_r.remuneration_sortie_med,  0) AS act_sortie_med
+          COALESCE(act_r.remuneration_sortie_med,  0) AS act_sortie_med,
+          COALESCE(act_r.remuneration_infi, 0) AS act_garde_infi,
+          COALESCE(act_r.remuneration_med, 0) AS act_garde_med
         FROM prestations p
         LEFT JOIN users u ON p.user_id = u.id
         LEFT JOIN analytics an ON p.analytic_id = an.id
         LEFT JOIN LATERAL (
-          SELECT remuneration_sortie_infi, remuneration_sortie_med
+          SELECT remuneration_sortie_infi, remuneration_sortie_med, remuneration_infi, remuneration_med
           FROM activities
           WHERE (p.activity_id IS NOT NULL AND id = p.activity_id)
              OR (p.activity_id IS NULL AND analytic_id = p.analytic_id)
@@ -185,7 +180,7 @@ export default async function handler(req, res) {
       // Charger le logo
       let logoDataUri = null
       try {
-        const candidates = [path.join(process.cwd(), 'public', 'assets', 'med team logo.png'), path.join(process.cwd(), 'public', 'assets', 'logo.png')]
+        const candidates = [path.join(process.cwd(), 'public', 'assets', 'logo-invoice.png'), path.join(process.cwd(), 'public', 'assets', 'logo.png'), path.join(process.cwd(), 'public', 'assets', 'med team logo.png')]
         for (const c of candidates) {
           if (fs.existsSync(c)) { const buf = fs.readFileSync(c); const ext = path.extname(c).toLowerCase(); const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png'; logoDataUri = `data:${mime};base64,${buf.toString('base64')}`; break }
         }

@@ -52,7 +52,7 @@ function CreateScheduleModal({ onClose, onCreated }){
 
   return (
     <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.3)',display:'flex',alignItems:'center',justifyContent:'center'}}>
-      <div style={{width:520,background:'#fff',padding:18,borderRadius:6}}>
+      <div style={{width:520,background:'var(--card)',padding:18,borderRadius:6}}>
         <h3>Créer un horaire (génération)</h3>
         <div style={{display:'grid',gridTemplateColumns:'1fr',gap:8}}>
           <label>Profil disponible

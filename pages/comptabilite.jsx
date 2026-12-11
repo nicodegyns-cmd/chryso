@@ -4,6 +4,8 @@ import AdminHeader from '../components/AdminHeader'
 import UserSidebar from '../components/UserSidebar'
 import adminStyles from './admin/rib-validation.module.css'
 import { useLocalStorage } from '../hooks/useLocalStorage'
+import { openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
+import { parseDecimal, formatDecimalInput, sanitizeDecimalTyping } from '../lib/parseDecimal'
 
 export default function ComptabilitePage() {
   const router = useRouter()
@@ -17,6 +19,7 @@ export default function ComptabilitePage() {
   const [filterDateFrom, setFilterDateFrom] = useState('')
   const [filterDateTo, setFilterDateTo] = useState('')
   const [analytics, setAnalytics] = useState([])
+  const [repairingInvoiceId, setRepairingInvoiceId] = useState(null)
   
   const [ribPendingCount, setRibPendingCount] = useState(0)
   const [fichePendingCount, setFichePendingCount] = useState(0)
@@ -38,6 +41,11 @@ export default function ComptabilitePage() {
   const [correctionSelectedPrestation, setCorrectionSelectedPrestation] = useState(null)
   const [correctionAmount, setCorrectionAmount] = useState('')
   const [correctionReason, setCorrectionReason] = useState('')
+  const [correctionRemuneration, setCorrectionRemuneration] = useState('')
+  const [correctionGardeHours, setCorrectionGardeHours] = useState('')
+  const [correctionSortieHours, setCorrectionSortieHours] = useState('')
+  const [correctionOvertimeHours, setCorrectionOvertimeHours] = useState('')
+  const [correctionAdjustmentType, setCorrectionAdjustmentType] = useState('complement')
   const [correctionSubmitting, setCorrectionSubmitting] = useState(false)
   const [avoirsModalOpen, setAvoirsModalOpen] = useState(false)
   const [avoirs, setAvoirs] = useState([])
@@ -176,6 +184,35 @@ export default function ComptabilitePage() {
     }
   }
 
+  async function repairInvoicePdf(inv) {
+    const ids = Array.isArray(inv.prestation_ids) && inv.prestation_ids.length > 0
+      ? inv.prestation_ids
+      : (inv.id ? [inv.id] : [])
+    if (ids.length === 0) return alert('Impossible d\'identifier les prestations de cette facture')
+    if (!inv.invoice_number) return alert('Cette facture n\'a pas de numéro — régénération impossible')
+    if (!confirm(`Régénérer le PDF individuel pour la facture ${inv.invoice_number} ?`)) return
+
+    setRepairingInvoiceId(inv.id)
+    try {
+      const res = await fetch('/api/comptabilite/export-single-invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prestation_ids: ids,
+          existing_invoice_number: inv.invoice_number,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Erreur lors de la régénération')
+      alert(`✅ PDF régénéré pour la facture ${inv.invoice_number}`)
+      fetchInvoices()
+    } catch (err) {
+      alert('❌ Erreur : ' + err.message)
+    } finally {
+      setRepairingInvoiceId(null)
+    }
+  }
+
   async function openRibModal() {
     setRibModalOpen(true)
     try {
@@ -241,6 +278,52 @@ export default function ComptabilitePage() {
     }
   }
 
+  function parseDec(v) {
+    return parseDecimal(v)
+  }
+
+  function fillCorrectionFromPrestation(p) {
+    setCorrectionSelectedPrestation(p)
+    const stored = parseFloat(p.remuneration_infi || p.remuneration_med || p.remuneration || 0)
+    setCorrectionRemuneration(stored > 0 ? String(stored) : '')
+    setCorrectionGardeHours(p.garde_hours != null && p.garde_hours !== '' ? String(p.garde_hours) : '')
+    setCorrectionSortieHours(p.sortie_hours != null && p.sortie_hours !== '' ? String(p.sortie_hours) : '')
+    setCorrectionOvertimeHours(p.overtime_hours != null && p.overtime_hours !== '' ? String(p.overtime_hours) : '')
+    setCorrectionReason(`Correction facture ${p.invoice_number || '#' + p.id}`)
+    setCorrectionAmount(stored > 0 ? String(stored) : '')
+  }
+
+  async function submitCorrectionManual() {
+    if (!correctionSelectedPrestation) return
+    const remu = parseDec(correctionRemuneration)
+    if (remu === null || remu < 0) { alert('Montant total invalide'); return }
+    if (!correctionReason.trim()) { alert('La raison est obligatoire'); return }
+    setCorrectionSubmitting(true)
+    try {
+      const res = await fetch('/api/comptabilite/correct-prestation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prestation_id: correctionSelectedPrestation.id,
+          remuneration: remu,
+          garde_hours: parseDec(correctionGardeHours),
+          sortie_hours: parseDec(correctionSortieHours),
+          overtime_hours: parseDec(correctionOvertimeHours),
+          reason: correctionReason,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Erreur serveur')
+      alert(`✅ Correction enregistrée. Elle sera prise en compte à la prochaine extraction de facturation.`)
+      resetCorrectionWizard()
+      fetchInvoices()
+    } catch (e) {
+      alert('❌ Erreur : ' + e.message)
+    } finally {
+      setCorrectionSubmitting(false)
+    }
+  }
+
   async function openCorrectionWizard() {
     setCorrectionWizardOpen(true)
     setCorrectionStep(1)
@@ -249,6 +332,11 @@ export default function ComptabilitePage() {
     setCorrectionSelectedPrestation(null)
     setCorrectionAmount('')
     setCorrectionReason('')
+    setCorrectionRemuneration('')
+    setCorrectionGardeHours('')
+    setCorrectionSortieHours('')
+    setCorrectionOvertimeHours('')
+    setCorrectionAdjustmentType('complement')
     setCorrectionLoadingData(true)
     try {
       const res = await fetch('/api/comptabilite/prestations?status=all')
@@ -274,18 +362,32 @@ export default function ComptabilitePage() {
     setCorrectionSelectedPrestation(null)
     setCorrectionAmount('')
     setCorrectionReason('')
+    setCorrectionRemuneration('')
+    setCorrectionGardeHours('')
+    setCorrectionSortieHours('')
+    setCorrectionOvertimeHours('')
+    setCorrectionAdjustmentType('complement')
   }
 
   async function submitCorrectionAvoir() {
     if (!correctionSelectedPrestation) return
-    if (!correctionAmount || Number(correctionAmount) <= 0) { alert('Montant invalide'); return }
-    if (!correctionReason.trim()) { alert('La raison est obligatoire'); return }
-    setCorrectionSubmitting(true)
-    try {
+    if (!correctionAmount || parseDec(correctionAmount) <= 0) { alert('Montant invalide'); return }
+      if (!correctionReason.trim()) { alert('La raison est obligatoire'); return }
+      const amount = parseDec(correctionAmount)
+      const label = correctionAdjustmentType === 'complement' ? 'complément' : 'avoir'
+      const signedLabel = `${correctionAdjustmentType === 'complement' ? '+' : '-'}${amount.toFixed(2).replace('.', ',')} €`
+      if (!confirm(`Confirmer la création de ce ${label} pour ${signedLabel} ?`)) return
+      setCorrectionSubmitting(true)
+      try {
       const res = await fetch('/api/comptabilite/create-avoir', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prestation_id: correctionSelectedPrestation.id, amount: Number(correctionAmount), reason: correctionReason })
+        body: JSON.stringify({
+          prestation_id: correctionSelectedPrestation.id,
+          amount,
+          reason: correctionReason,
+          adjustment_type: correctionAdjustmentType,
+        })
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Erreur serveur')
@@ -531,27 +633,55 @@ export default function ComptabilitePage() {
                       </td>
                       <td style={{ padding: 12, textAlign: 'center' }}>
                         <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
-                          <a
-                            href={inv.pdf_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              padding: '6px 10px', background: '#3b82f6', color: '#fff', borderRadius: 4,
-                              textDecoration: 'none', display: 'inline-block', fontSize: 12, fontWeight: 600
-                            }}
-                          >
-                            👁️ Voir
-                          </a>
-                          <a
-                            href={inv.pdf_url}
-                            download
-                            style={{
-                              padding: '6px 10px', background: '#6b7280', color: '#fff', borderRadius: 4,
-                              textDecoration: 'none', display: 'inline-block', fontSize: 12, fontWeight: 600
-                            }}
-                          >
-                            ⬇️ Télécharger
-                          </a>
+                          {inv.pdf_url ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await openAuthenticatedUrl(inv.pdf_url)
+                                  } catch (e) {
+                                    alert(e.message || 'Impossible d\'ouvrir le PDF')
+                                  }
+                                }}
+                                style={{
+                                  padding: '6px 10px', background: '#3b82f6', color: '#fff', borderRadius: 4,
+                                  border: 'none', cursor: 'pointer', display: 'inline-block', fontSize: 12, fontWeight: 600
+                                }}
+                              >
+                                👁️ Voir
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await openAuthenticatedUrl(inv.pdf_url, { download: true, filename: 'facture.pdf' })
+                                  } catch (e) {
+                                    alert(e.message || 'Impossible de télécharger le PDF')
+                                  }
+                                }}
+                                style={{
+                                  padding: '6px 10px', background: '#6b7280', color: '#fff', borderRadius: 4,
+                                  border: 'none', cursor: 'pointer', display: 'inline-block', fontSize: 12, fontWeight: 600
+                                }}
+                              >
+                                ⬇️ Télécharger
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => inv.id && repairInvoicePdf(inv)}
+                              disabled={repairingInvoiceId === inv.id}
+                              style={{
+                                padding: '6px 10px', background: repairingInvoiceId === inv.id ? '#fde68a' : '#f59e0b',
+                                color: '#fff', border: 'none', borderRadius: 4,
+                                cursor: repairingInvoiceId === inv.id ? 'default' : 'pointer',
+                                fontSize: 12, fontWeight: 600
+                              }}
+                            >
+                              {repairingInvoiceId === inv.id ? '⏳...' : '🔄 Régénérer PDF'}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -579,7 +709,21 @@ export default function ComptabilitePage() {
                   <div style={{fontWeight:600,marginBottom:8}}>{doc.user_name}</div>
                   <div style={{fontSize:13,color:'#6b7280',marginBottom:8}}>{doc.name}</div>
                   <div style={{display:'flex',gap:8}}>
-                    <a href={doc.file_path} target="_blank" rel="noreferrer" style={{padding:'6px 12px',background:'#3b82f6',color:'#fff',borderRadius:4,textDecoration:'none',fontSize:12}}>Voir</a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = doc.file_path || (doc.id ? `/api/documents/serve?id=${doc.id}` : null)
+                        if (!url) return
+                        try {
+                          await openAuthenticatedUrl(url)
+                        } catch (e) {
+                          alert(e.message || 'Impossible d\'ouvrir le document')
+                        }
+                      }}
+                      style={{padding:'6px 12px',background:'#3b82f6',color:'#fff',border:'none',borderRadius:4,cursor:'pointer',fontSize:12}}
+                    >
+                      Voir
+                    </button>
                     <button onClick={() => markAsEncoded(doc.id)} style={{padding:'6px 12px',background:'#10b981',color:'#fff',border:'none',borderRadius:4,cursor:'pointer',fontSize:12}}>✅ Marquer comme encodé</button>
                   </div>
                 </div>
@@ -690,14 +834,18 @@ export default function ComptabilitePage() {
                     value={correctionSelectedPrestation?.id || ''}
                     onChange={e => {
                       const p = correctionAllPrestations.find(pr => pr.id === Number(e.target.value))
-                      setCorrectionSelectedPrestation(p)
-                      setCorrectionStep(4)
+                      if (p) {
+                        fillCorrectionFromPrestation(p)
+                        setCorrectionStep(4)
+                      }
                     }}
                     style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db'}}
                   >
                     <option value="">-- Choisir --</option>
                     {correctionAllPrestations.filter(p => p.user_id === Number(correctionSelectedUserId) && p.invoice_number === correctionSelectedInvoice).map(p => (
-                      <option key={p.id} value={p.id}>Prestation #{p.id} - {p.date} - {parseFloat(p.remuneration || 0).toFixed(2)}€</option>
+                      <option key={p.id} value={p.id}>
+                        #{p.id} — {p.date ? new Date(p.date).toLocaleDateString('fr-FR') : '-'} — garde {p.garde_hours || 0}h / sortie {p.sortie_hours || 0}h — {(parseFloat(p.remuneration_infi || p.remuneration_med || p.remuneration || 0)).toFixed(2)}€
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -705,35 +853,96 @@ export default function ComptabilitePage() {
               </div>
             ) : correctionStep === 4 ? (
               <div>
-                <div style={{marginBottom:16}}>
-                  <label style={{display:'block',fontWeight:600,marginBottom:8}}>4. Montant de la correction (€)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={correctionAmount}
-                    onChange={e => setCorrectionAmount(e.target.value)}
-                    placeholder="Ex: 50.00"
-                    style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db'}}
-                  />
+                <div style={{background:'#fef3c7',borderRadius:8,padding:12,marginBottom:16,fontSize:13,color:'#78350f'}}>
+                  Prestation <strong>#{correctionSelectedPrestation?.id}</strong>
+                  {correctionSelectedPrestation?.ebrigade_activity_name || correctionSelectedPrestation?.activity_type
+                    ? ` — ${correctionSelectedPrestation.ebrigade_activity_name || correctionSelectedPrestation.activity_type}`
+                    : ''}
                 </div>
-                <div style={{marginBottom:16}}>
-                  <label style={{display:'block',fontWeight:600,marginBottom:8}}>Raison de la correction</label>
-                  <textarea
-                    value={correctionReason}
-                    onChange={e => setCorrectionReason(e.target.value)}
-                    placeholder="Expliquez pourquoi cette correction est nécessaire..."
-                    rows={4}
-                    style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',resize:'vertical'}}
+
+                <p style={{fontWeight:600,margin:'0 0 10px',fontSize:14}}>Saisie manuelle des montants</p>
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:14}}>
+                  <div>
+                    <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Montant total (€) *</label>
+                    <input type="text" inputMode="decimal" value={correctionRemuneration} onChange={e => setCorrectionRemuneration(e.target.value)}
+                      placeholder="ex: 157.50"
+                      style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',boxSizing:'border-box'}} />
+                  </div>
+                  <div>
+                    <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures garde</label>
+                    <input type="text" inputMode="decimal" value={correctionGardeHours} onChange={e => setCorrectionGardeHours(e.target.value)}
+                      placeholder="ex: 7"
+                      style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',boxSizing:'border-box'}} />
+                  </div>
+                  <div>
+                    <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures sortie</label>
+                    <input type="text" inputMode="decimal" value={correctionSortieHours} onChange={e => setCorrectionSortieHours(e.target.value)}
+                      placeholder="ex: 3"
+                      style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',boxSizing:'border-box'}} />
+                  </div>
+                  <div>
+                    <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Heures supplémentaires</label>
+                    <input type="text" inputMode="decimal" value={correctionOvertimeHours} onChange={e => setCorrectionOvertimeHours(e.target.value)}
+                      placeholder="ex: 1"
+                      style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',boxSizing:'border-box'}} />
+                  </div>
+                </div>
+
+                <div style={{marginBottom:14}}>
+                  <label style={{display:'block',fontWeight:600,marginBottom:4,fontSize:13}}>Raison *</label>
+                  <textarea value={correctionReason} onChange={e => setCorrectionReason(e.target.value)} rows={2}
+                    style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',resize:'vertical',boxSizing:'border-box'}} />
+                </div>
+
+                <div style={{marginBottom:20}}>
+                  <button onClick={submitCorrectionManual} disabled={correctionSubmitting}
+                    style={{padding:'9px 16px',borderRadius:6,border:'none',background:correctionSubmitting?'#9ca3af':'#0366d6',color:'#fff',cursor:'pointer',fontWeight:700}}>
+                    {correctionSubmitting ? '⏳...' : 'Enregistrer la correction'}
+                  </button>
+                  <p style={{fontSize:12,color:'#6b7280',margin:'8px 0 0'}}>Prise en compte à la prochaine extraction — le PDF actuel n&apos;est pas modifié.</p>
+                </div>
+
+                <hr style={{border:'none',borderTop:'1px solid #e5e7eb',margin:'16px 0'}} />
+                <p style={{fontWeight:600,margin:'0 0 10px',fontSize:14}}>Régularisation sur la prochaine facture</p>
+                <div style={{display:'flex',gap:8,marginBottom:12,flexWrap:'wrap'}}>
+                  <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:correctionAdjustmentType==='complement'?'2px solid #16a34a':'1px solid #d1d5db',background:correctionAdjustmentType==='complement'?'#f0fdf4':'#fff'}}>
+                    <input type="radio" name="adjType" checked={correctionAdjustmentType==='complement'} onChange={() => setCorrectionAdjustmentType('complement')} />
+                    <span style={{fontSize:13}}>Complément — on lui doit</span>
+                  </label>
+                  <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',padding:'8px 12px',borderRadius:8,border:correctionAdjustmentType==='avoir'?'2px solid #dc2626':'1px solid #d1d5db',background:correctionAdjustmentType==='avoir'?'#fef2f2':'#fff'}}>
+                    <input type="radio" name="adjType" checked={correctionAdjustmentType==='avoir'} onChange={() => setCorrectionAdjustmentType('avoir')} />
+                    <span style={{fontSize:13}}>Avoir — trop payé</span>
+                  </label>
+                </div>
+                <div style={{marginBottom:10}}>
+                  <label style={{display:'block',fontSize:12,fontWeight:600,marginBottom:4}}>Montant (€)</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={correctionAmount}
+                    onChange={e => setCorrectionAmount(sanitizeDecimalTyping(e.target.value))}
+                    onBlur={() => {
+                      const n = parseDec(correctionAmount)
+                      if (n !== null) setCorrectionAmount(formatDecimalInput(n))
+                    }}
+                    placeholder="ex: 227,50"
+                    style={{width:'100%',padding:10,borderRadius:6,border:'1px solid #d1d5db',boxSizing:'border-box'}}
                   />
+                  <div style={{fontSize:12,color:'#6b7280',marginTop:4}}>
+                    Sera inscrit comme{' '}
+                    <strong style={{color: correctionAdjustmentType === 'complement' ? '#16a34a' : '#dc2626'}}>
+                      {correctionAmount
+                        ? `${correctionAdjustmentType === 'complement' ? '+' : '-'}${Math.abs(parseDec(correctionAmount) || 0).toFixed(2).replace('.', ',')}€`
+                        : (correctionAdjustmentType === 'complement' ? '+X,XX€' : '-X,XX€')}
+                    </strong>{' '}
+                    sur la prochaine facture
+                  </div>
                 </div>
                 <div style={{display:'flex',gap:8}}>
                   <button onClick={() => setCorrectionStep(3)} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #d1d5db',background:'#f3f4f6',cursor:'pointer'}}>← Retour</button>
-                  <button
-                    onClick={submitCorrectionAvoir}
-                    disabled={correctionSubmitting}
-                    style={{padding:'8px 16px',borderRadius:6,border:'none',background:correctionSubmitting?'#9ca3af':'#f59e0b',color:'#fff',cursor:correctionSubmitting?'not-allowed':'pointer',fontWeight:600}}
-                  >
-                    {correctionSubmitting ? '⏳ Création...' : '✅ Créer l\'avoir'}
+                  <button onClick={submitCorrectionAvoir} disabled={correctionSubmitting}
+                    style={{padding:'8px 16px',borderRadius:6,border:'none',background:correctionSubmitting?'#9ca3af':(correctionAdjustmentType==='complement'?'#16a34a':'#f59e0b'),color:'#fff',cursor:'pointer',fontWeight:600}}>
+                    {correctionSubmitting ? '⏳...' : (correctionAdjustmentType === 'complement' ? 'Créer le complément' : 'Créer l\'avoir')}
                   </button>
                 </div>
               </div>

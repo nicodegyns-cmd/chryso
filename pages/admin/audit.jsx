@@ -98,7 +98,7 @@ export default function AdminAuditPage() {
                   fontSize: 13
                 }}>
                   <thead>
-                    <tr style={{ borderBottom: '2px solid #e5e7eb', background: '#f9fafb' }}>
+                    <tr style={{ borderBottom: '2px solid #e5e7eb', background: 'var(--row-alt)' }}>
                       <th style={{ padding: 12, textAlign: 'left', fontWeight: 600, color: '#6b7280' }}>Nom</th>
                       <th style={{ padding: 12, textAlign: 'left', fontWeight: 600, color: '#6b7280' }}>Email</th>
                       <th style={{ padding: 12, textAlign: 'center', fontWeight: 600, color: '#6b7280' }}>CGU</th>
@@ -113,13 +113,13 @@ export default function AdminAuditPage() {
                         key={row.id || idx}
                         style={{
                           borderBottom: '1px solid #e5e7eb',
-                          background: idx % 2 === 0 ? '#fff' : '#f9fafb',
+                          background: idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)',
                           transition: 'background 0.2s'
                         }}
                         onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
-                        onMouseLeave={e => e.currentTarget.style.background = (idx % 2 === 0 ? '#fff' : '#f9fafb')}
+                        onMouseLeave={e => e.currentTarget.style.background = (idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)')}
                       >
-                        <td style={{ padding: 12, color: '#1f2937', fontWeight: 500 }}>
+                        <td style={{ padding: 12, color:'var(--text)', fontWeight: 500 }}>
                           {row.firstName || '—'} {row.lastName || '—'}
                         </td>
                         <td style={{ padding: 12, color: '#6b7280' }}>

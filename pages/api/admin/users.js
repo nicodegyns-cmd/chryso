@@ -21,7 +21,10 @@ export default async function handler(req, res) {
       try {
         await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pharmacien_analytic_id INTEGER DEFAULT NULL')
       } catch (e) {}
-      const q = await pool.query('SELECT id, email, role, first_name, last_name, liaison_ebrigade_id, fonction, must_complete_profile, accepted_cgu, accepted_privacy, is_active, onboarding_status, moderator_analytic_ids, telephone, address, ninami, niss, bce, company, account, invitation_excluded, can_view_statistics, pharmacien_analytic_id FROM users ORDER BY id DESC')
+      try {
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pickup_address TEXT DEFAULT NULL')
+      } catch (e) {}
+      const q = await pool.query('SELECT id, email, role, first_name, last_name, liaison_ebrigade_id, fonction, must_complete_profile, accepted_cgu, accepted_privacy, is_active, onboarding_status, moderator_analytic_ids, telephone, address, pickup_address, ninami, niss, bce, company, account, invitation_excluded, can_view_statistics, pharmacien_analytic_id FROM users ORDER BY id DESC')
       const rows = (q && q.rows) ? q.rows : Array.isArray(q) ? q[0] : []
       // return rows as-is; `role` may contain comma-separated canonical codes
       return res.status(200).json({ users: rows })
@@ -33,7 +36,7 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     const body = req.body || {}
-    const { email, role, firstName, lastName, ninami, telephone, adresse, niss, bce, societe, compte, fonction, liaisonId, moderatorAnalyticIds } = body
+    const { email, role, firstName, lastName, ninami, telephone, adresse, pickupAdresse, niss, bce, societe, compte, fonction, liaisonId, moderatorAnalyticIds } = body
     if (!email) return res.status(400).json({ error: 'missing email' })
 
     // normalize role(s) to canonical codes and store as comma-separated list
@@ -47,6 +50,7 @@ export default async function handler(req, res) {
         if (v.includes('moder')) return 'moderator'
         if (v === 'comptabilite' || v.includes('comptab') || v.includes('comptable')) return 'comptabilite'
         if (v === 'pharmacien') return 'pharmacien'
+        if (v.includes('dispatch')) return 'dispatcheur'
         return null
       }).filter(Boolean)
       // unique preserve order
@@ -60,15 +64,18 @@ export default async function handler(req, res) {
 
     // Admin/moderator/comptabilite accounts are immediately active (no validation needed)
     // but must change password on first login
-    const internalRoles = ['admin', 'moderator', 'comptabilite']
+    const internalRoles = ['admin', 'moderator', 'comptabilite', 'dispatcheur']
     const isInternalRole = roleValue.split(',').some(r => internalRoles.includes(r.trim()))
     const initialIsActive = isInternalRole ? 1 : 0
     const initialOnboardingStatus = isInternalRole ? 'active' : 'pending_validation'
 
     try {
+      try {
+        await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS pickup_address TEXT DEFAULT NULL')
+      } catch (e) {}
       const q = await pool.query(
-        `INSERT INTO users (email, role, first_name, last_name, ninami, telephone, address, niss, bce, company, account, fonction, liaison_ebrigade_id, password_hash, must_complete_profile, accepted_cgu, accepted_privacy, is_active, onboarding_status, moderator_analytic_ids)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id`,
+        `INSERT INTO users (email, role, first_name, last_name, ninami, telephone, address, pickup_address, niss, bce, company, account, fonction, liaison_ebrigade_id, password_hash, must_complete_profile, accepted_cgu, accepted_privacy, is_active, onboarding_status, moderator_analytic_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id`,
         [
           (email || '').toLowerCase(),
           roleValue,
@@ -77,6 +84,7 @@ export default async function handler(req, res) {
           ninami || null,
           telephone || null,
           adresse || null,
+          pickupAdresse || null,
           niss || null,
           bce || null,
           societe || null,

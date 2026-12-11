@@ -18,7 +18,8 @@ export default function LogoutButton({ label = 'Déconnexion', small = false }){
 
   return (
     <button onClick={handleLogout} className={small ? 'logout-btn small' : 'logout-btn'} style={{marginLeft:8}}>
-      {label}
+      <span className="logout-btn-label">{label}</span>
+      <span className="logout-btn-short" aria-hidden="true">Out</span>
     </button>
   )
 }

@@ -32,7 +32,7 @@ export default function AdminStatisticsPage() {
     borderRadius: '8px 8px 0 0',
     border: '1px solid #e5e7eb',
     borderBottom: activeTab === tab ? '2px solid #fff' : '1px solid #e5e7eb',
-    background: activeTab === tab ? '#fff' : '#f9fafb',
+    background: activeTab === tab ? 'var(--card)' : 'var(--row-alt)',
     color: activeTab === tab ? '#1f2937' : '#6b7280',
     fontWeight: activeTab === tab ? 700 : 500,
     fontSize: 14,
@@ -75,7 +75,7 @@ export default function AdminStatisticsPage() {
           </button>
         </div>
 
-        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderTop: 'none', borderRadius: '0 8px 8px 8px', padding: 20 }}>
+        <div style={{ background:'var(--card)', border: '1px solid #e5e7eb', borderTop: 'none', borderRadius: '0 8px 8px 8px', padding: 20 }}>
           {activeTab === 'invoices' && <InvoiceStatistics />}
           {activeTab === 'charts' && <PrestationChartsAnalytic />}
           {activeTab === 'monthly' && <MonthlyTrendChart />}

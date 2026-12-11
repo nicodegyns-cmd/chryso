@@ -11,7 +11,8 @@ export default async function handler(req, res){
       await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS remuneration_overtime_infi NUMERIC DEFAULT 0`).catch(()=>{})
       await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS remuneration_overtime_med NUMERIC DEFAULT 0`).catch(()=>{})
       await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS hour_entry_type VARCHAR(20) DEFAULT NULL`).catch(()=>{})
-      const [[row]] = await pool.query('SELECT id, analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, created_at FROM activities WHERE id = $1', [id])
+      await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS enable_travel_allowance BOOLEAN NOT NULL DEFAULT FALSE`).catch(()=>{})
+      const [[row]] = await pool.query('SELECT id, analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, enable_travel_allowance, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, created_at FROM activities WHERE id = $1', [id])
       if (!row) return res.status(404).json({ error: 'not found' })
       
       // Get eBrigade name mappings
@@ -23,13 +24,14 @@ export default async function handler(req, res){
         console.log('[api/admin/activities/[id]] activity_ebrigade_name_mappings table not available')
       }
       
-      return res.status(200).json({ item: { ...row, ebrigade_analytics } })
+      return res.status(200).json({ item: { ...row, enable_travel_allowance: !!row.enable_travel_allowance, ebrigade_analytics } })
     }
 
     if (req.method === 'PUT' || req.method === 'PATCH'){
-      const { analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, ebrigade_analytics } = req.body || {}
+      const { analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, enable_travel_allowance, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, ebrigade_analytics } = req.body || {}
       // Ensure column exists before updating
       await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS hour_entry_type VARCHAR(20) DEFAULT NULL`).catch(()=>{})
+      await pool.query(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS enable_travel_allowance BOOLEAN NOT NULL DEFAULT FALSE`).catch(()=>{})
       const updates = []
       const params = []
       let paramIndex = 1
@@ -45,6 +47,7 @@ export default async function handler(req, res){
       if (typeof remuneration_overtime_infi !== 'undefined') { updates.push(`remuneration_overtime_infi = $${paramIndex++}`); params.push(remuneration_overtime_infi) }
       if (typeof remuneration_overtime_med !== 'undefined') { updates.push(`remuneration_overtime_med = $${paramIndex++}`); params.push(remuneration_overtime_med) }
       if (typeof hour_entry_type !== 'undefined') { updates.push(`hour_entry_type = $${paramIndex++}`); params.push(hour_entry_type) }
+      if (typeof enable_travel_allowance !== 'undefined') { updates.push(`enable_travel_allowance = $${paramIndex++}`); params.push(!!enable_travel_allowance) }
 
       if (updates.length === 0 && (!Array.isArray(ebrigade_analytics))) return res.status(400).json({ error: 'no fields' })
       
@@ -90,7 +93,7 @@ export default async function handler(req, res){
         }
       }
       
-      const [[row]] = await pool.query('SELECT id, analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, created_at FROM activities WHERE id = $1', [id])
+      const [[row]] = await pool.query('SELECT id, analytic_id, analytic_name, analytic_code, pay_type, hour_entry_type, enable_travel_allowance, date, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, remuneration_overtime_infi, remuneration_overtime_med, created_at FROM activities WHERE id = $1', [id])
       
       // Get eBrigade mappings for response
       let ebrigade_analytics_resp = []
@@ -101,7 +104,7 @@ export default async function handler(req, res){
         console.log('[api/admin/activities/[id]] activity_ebrigade_name_mappings table not available')
       }
       
-      return res.status(200).json({ item: { ...row, ebrigade_analytics: ebrigade_analytics_resp } })
+      return res.status(200).json({ item: { ...row, enable_travel_allowance: !!row.enable_travel_allowance, ebrigade_analytics: ebrigade_analytics_resp } })
     }
 
     if (req.method === 'DELETE'){

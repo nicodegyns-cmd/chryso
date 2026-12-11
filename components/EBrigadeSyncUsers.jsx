@@ -174,7 +174,7 @@ export default function EBrigadeSyncUsers({
             <p style={{ marginTop: 0, marginBottom: '8px', color: '#1e40af', fontWeight: '600' }}>
               Sélectionnez les profils à synchroniser ({selectedUsers.size} sélectionné{selectedUsers.size !== 1 ? 's' : ''})
             </p>
-            <p style={{ margin: 0, color: '#4b5563', fontSize: '13px' }}>
+            <p style={{ margin: 0, color:'var(--text-secondary)', fontSize: '13px' }}>
               - Cochez les profils à inviter
               <br/>
               - Cliquez "Synchroniser sélectionnés" pour lancer le test
@@ -255,7 +255,7 @@ export default function EBrigadeSyncUsers({
                     style={{ marginRight: '12px', cursor: 'pointer' }}
                   />
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontWeight: '500', color: '#1f2937' }}>
+                    <div style={{ fontWeight: '500', color:'var(--text)' }}>
                       {user.firstName} {user.lastName}
                     </div>
                     <div style={{ fontSize: '13px', color: '#6b7280' }}>
@@ -352,10 +352,10 @@ export default function EBrigadeSyncUsers({
             maxWidth: '400px',
             boxShadow: '0 10px 30px rgba(0, 0, 0, 0.2)'
           }}>
-            <h2 style={{ marginTop: 0, marginBottom: '16px', color: '#1f2937' }}>
+            <h2 style={{ marginTop: 0, marginBottom: '16px', color:'var(--text)' }}>
               Confirmer la synchronisation
             </h2>
-            <p style={{ marginBottom: '24px', color: '#4b5563', fontSize: '15px', lineHeight: '1.5' }}>
+            <p style={{ marginBottom: '24px', color:'var(--text-secondary)', fontSize: '15px', lineHeight: '1.5' }}>
               Êtes-vous sûr de synchroniser les profils eBrigade et d'envoyer les invitations à 
               <strong style={{ color: '#3b82f6' }}>
                 {' '}{mode === 'select-specific' ? selectedUsers.size : (pendingCount || 0)} profil{(mode === 'select-specific' ? selectedUsers.size : pendingCount) === 1 ? '' : 's'}{' '}
@@ -395,7 +395,7 @@ export default function EBrigadeSyncUsers({
                   border: '1px solid #d1d5db',
                   borderRadius: '6px',
                   backgroundColor: 'white',
-                  color: '#374151',
+                  color:'var(--text-secondary)',
                   cursor: 'pointer',
                   fontSize: '14px',
                   fontWeight: '500'
@@ -536,7 +536,7 @@ export default function EBrigadeSyncUsers({
 
           {results?.created?.length > 0 && (
             <div style={{ marginBottom: '20px' }}>
-              <h4 style={{ marginBottom: '10px', color: '#374151' }}>
+              <h4 style={{ marginBottom: '10px', color:'var(--text-secondary)' }}>
                 ✅ Nouveaux utilisateurs créés ({results.created.length})
               </h4>
               <div style={{
@@ -571,7 +571,7 @@ export default function EBrigadeSyncUsers({
 
           {results?.alreadyLinked?.length > 0 && (
             <div style={{ marginBottom: '20px' }}>
-              <h4 style={{ marginBottom: '10px', color: '#374151' }}>
+              <h4 style={{ marginBottom: '10px', color:'var(--text-secondary)' }}>
                 ℹ️ Déjà liés ({results.alreadyLinked.length})
               </h4>
               <div style={{
@@ -599,7 +599,7 @@ export default function EBrigadeSyncUsers({
 
           {results?.errors?.length > 0 && (
             <div style={{ marginBottom: '20px' }}>
-              <h4 style={{ marginBottom: '10px', color: '#374151' }}>
+              <h4 style={{ marginBottom: '10px', color:'var(--text-secondary)' }}>
                 ⚠️ Erreurs ({results.errors.length})
               </h4>
               <div style={{
@@ -633,7 +633,7 @@ export default function EBrigadeSyncUsers({
 function StatCard({ label, value, color }) {
   return (
     <div style={{
-      backgroundColor: '#f9fafb',
+      backgroundColor:'var(--row-alt)',
       border: `2px solid ${color}`,
       borderRadius: '8px',
       padding: '16px',

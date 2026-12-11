@@ -1,30 +1,17 @@
-import { useEffect, useState } from 'react'
-import { useRouter } from 'next/router'
-import { useLocalStorage } from '../../hooks/useLocalStorage'
+import { useState } from 'react'
+import { useRouteGuard } from '../../hooks/useRouteGuard'
 import ManualHourEntry from '../../components/ManualHourEntry'
 import AdminHeader from '../../components/AdminHeader'
 import AdminSidebar from '../../components/AdminSidebar'
 import UserSidebar from '../../components/UserSidebar'
 
 export default function ManualEntryPage() {
-  const router = useRouter()
-  const [checking, setChecking] = useState(true)
+  const { ready, role } = useRouteGuard(['admin', 'moderator', 'moderateur'])
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const role = useLocalStorage('role', null)
 
-  useEffect(() => {
-    if (role === null) return
-    const isAuthorized = role === 'admin' || role === 'moderator' || role === 'modérateur'
-    if (!isAuthorized) {
-      router.replace('/login')
-    } else {
-      setChecking(false)
-    }
-  }, [role, router])
+  if (!ready) return <div style={{padding: 20}}>Vérification des droits…</div>
 
-  if (checking) return <div style={{padding: 20}}>Vérification des droits…</div>
-
-  const isModerator = role === 'moderator' || role === 'modérateur'
+  const isModerator = role === 'moderator' || role === 'moderateur'
   const SidebarComponent = isModerator ? UserSidebar : AdminSidebar
 
   return (

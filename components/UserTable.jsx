@@ -89,25 +89,49 @@ export default function UserTable() {
     }
   }
 
-  function handleDeleteUser(userId, userEmail) {
-    if (window.confirm(`Êtes-vous sûr de vouloir supprimer ${userEmail} ? Cette action est irréversible.`)) {
-      setLoading(true)
-      fetch(`/api/admin/users/${userId}`, {
+  async function handleDeleteUser(userId, userEmail) {
+    const typed = window.prompt(
+      `⚠️ SUPPRESSION DÉFINITIVE\n\n` +
+      `Ce compte sera effacé de la base (documents, support, etc.).\n` +
+      `Les prestations existantes deviendront orphelines.\n\n` +
+      `Préférez « Bloquer » pour désactiver un compte sans le supprimer.\n\n` +
+      `Pour confirmer, tapez l'email exact :\n${userEmail}`
+    )
+    if (typed === null) return
+    if (typed.trim().toLowerCase() !== userEmail.trim().toLowerCase()) {
+      alert('Email incorrect — suppression annulée.')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const adminEmail = typeof window !== 'undefined' ? localStorage.getItem('email') : null
+      const adminId = typeof window !== 'undefined' ? localStorage.getItem('userId') : null
+      const r = await fetch(`/api/admin/users/${userId}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          confirmEmail: typed.trim(),
+          deletedByAdminEmail: adminEmail,
+          deletedByAdminId: adminId ? Number(adminId) : null,
+        }),
       })
-        .then((r) => {
-          if (!r.ok) throw new Error('Failed to delete user')
-          return r.json()
-        })
-        .then(() => {
-          loadUsers()
-        })
-        .catch((err) => {
-          console.error('delete user failed', err)
-          alert('Erreur lors de la suppression')
-          setLoading(false)
-        })
+      const data = await r.json().catch(() => ({}))
+      if (r.status === 409) {
+        alert(
+          `Suppression refusée.\n\n` +
+          `${data.prestationCount || 0} prestation(s), ${data.invoiceCount || 0} facture(s) liée(s).\n\n` +
+          `Utilisez le bouton « Bloquer » pour désactiver ce compte.`
+        )
+        return
+      }
+      if (!r.ok) throw new Error(data.message || data.error || 'Failed to delete user')
+      loadUsers()
+    } catch (err) {
+      console.error('delete user failed', err)
+      alert('Erreur lors de la suppression : ' + (err.message || 'inconnue'))
+    } finally {
+      setLoading(false)
     }
   }
 
@@ -137,8 +161,8 @@ export default function UserTable() {
       <div style={{marginBottom:24}}>
         <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:16,marginBottom:16}}>
           <div>
-            <h2 style={{margin:'0 0 4px 0',fontSize:24,fontWeight:700,color:'#1f2937'}}>👥 Utilisateurs</h2>
-            <p style={{margin:0,fontSize:13,color:'#6b7280'}}>Gestion des utilisateurs et des rôles</p>
+            <h2 style={{margin:'0 0 4px 0',fontSize:24,fontWeight:700,color:'var(--text)'}}>👥 Utilisateurs</h2>
+            <p style={{margin:0,fontSize:13,color:'var(--muted)'}}>Gestion des utilisateurs et des rôles</p>
           </div>
           <button 
             className="primary" 
@@ -162,30 +186,31 @@ export default function UserTable() {
               width:'100%',
               padding:'12px 12px 12px 40px',
               borderRadius:8,
-              border:'2px solid #e5e7eb',
+              border:'2px solid var(--border-strong)',
               fontSize:14,
               transition:'all 0.2s',
-              background:'white'
+              background:'var(--input-bg)',
+              color:'var(--text)'
             }}
             onFocus={(e) => e.target.style.borderColor = '#667eea'}
-            onBlur={(e) => e.target.style.borderColor = '#e5e7eb'}
+            onBlur={(e) => e.target.style.borderColor = 'var(--border-strong)'}
           />
         </div>
       </div>
 
       {/* Tableau */}
       {loading ? (
-        <div style={{padding:32,textAlign:'center',color:'#9ca3af'}}>⏳ Chargement des utilisateurs...</div>
+        <div style={{padding:32,textAlign:'center',color:'var(--muted)'}}>⏳ Chargement des utilisateurs...</div>
       ) : (
-        <div style={{borderRadius:12,border:'1px solid #e5e7eb',overflow:'hidden',boxShadow:'0 1px 3px rgba(0,0,0,0.1)'}}>
-          <table style={{width:'100%',borderCollapse:'collapse',background:'white'}}>
+        <div style={{borderRadius:12,border:'1px solid var(--border-strong)',overflow:'hidden',boxShadow:'var(--shadow)'}}>
+          <table style={{width:'100%',borderCollapse:'collapse',background:'var(--card)',color:'var(--text)'}}>
             <thead>
-              <tr style={{background:'linear-gradient(135deg, #f9fafb 0%, #f3f4f6 100%)',borderBottom:'2px solid #e5e7eb'}}>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Email</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Nom</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Rôles</th>
-                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Liaison</th>
-                <th style={{textAlign:'center',padding:'16px',fontSize:12,fontWeight:700,color:'#374151',textTransform:'uppercase',letterSpacing:'0.5px'}}>Actions</th>
+              <tr style={{background:'var(--thead-bg)',borderBottom:'2px solid var(--border-strong)'}}>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Email</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Nom</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Rôles</th>
+                <th style={{textAlign:'left',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Liaison</th>
+                <th style={{textAlign:'center',padding:'16px',fontSize:12,fontWeight:700,color:'var(--text-secondary)',textTransform:'uppercase',letterSpacing:'0.5px'}}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -193,23 +218,23 @@ export default function UserTable() {
                 <tr 
                   key={u.id}
                   style={{
-                    borderBottom:'1px solid #e5e7eb',
-                    background:idx % 2 === 0 ? '#fff' : '#f9fafb',
+                    borderBottom:'1px solid var(--border-strong)',
+                    background:idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)',
                     transition:'all 0.2s'
                   }}
                   onMouseEnter={(e) => {
-                    e.currentTarget.style.background = '#f0f4ff'
-                    e.currentTarget.style.boxShadow = 'inset 3px 0 0 #667eea'
+                    e.currentTarget.style.background = 'var(--row-hover)'
+                    e.currentTarget.style.boxShadow = 'inset 3px 0 0 var(--accent)'
                   }}
                   onMouseLeave={(e) => {
-                    e.currentTarget.style.background = idx % 2 === 0 ? '#fff' : '#f9fafb'
+                    e.currentTarget.style.background = idx % 2 === 0 ? 'var(--card)' : 'var(--row-alt)'
                     e.currentTarget.style.boxShadow = 'none'
                   }}
                 >
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937',fontWeight:500}}>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--text)',fontWeight:600}}>
                     {u.email}
                   </td>
-                  <td style={{padding:'16px',fontSize:13,color:'#1f2937'}}>
+                  <td style={{padding:'16px',fontSize:14,color:'var(--text)',fontWeight:600}}>
                     {(u.first_name || u.firstName || '') + ' ' + (u.last_name || u.lastName || '')}
                   </td>
                   <td style={{padding:'16px'}}>
@@ -223,8 +248,8 @@ export default function UserTable() {
                             borderRadius:20,
                             fontSize:11,
                             fontWeight:600,
-                            background:r === 'admin' ? '#fecdd3' : r === 'moderator' ? '#dbeafe' : r === 'INFI' ? '#dcfce7' : r === 'pharmacien' ? '#fae8ff' : '#fef3c7',
-                            color:r === 'admin' ? '#991b1b' : r === 'moderator' ? '#0c4a6e' : r === 'INFI' ? '#166534' : r === 'pharmacien' ? '#7e22ce' : '#92400e'
+                            background:r === 'admin' ? '#fecdd3' : r === 'moderator' ? '#dbeafe' : r === 'INFI' ? '#dcfce7' : r === 'pharmacien' ? '#fae8ff' : r === 'dispatcheur' ? '#ccfbf1' : '#fef3c7',
+                            color:r === 'admin' ? '#991b1b' : r === 'moderator' ? '#0c4a6e' : r === 'INFI' ? '#166534' : r === 'pharmacien' ? '#7e22ce' : r === 'dispatcheur' ? '#0f766e' : '#92400e'
                           }}
                         >
                           {r}
@@ -237,8 +262,8 @@ export default function UserTable() {
                             borderRadius:20,
                             fontSize:11,
                             fontWeight:600,
-                            background:'#f3f4f6',
-                            color:'#6b7280'
+                            background:'var(--thead-bg)',
+                            color:'var(--text-secondary)'
                           }}
                         >
                           {u.role || '-'}
@@ -246,13 +271,13 @@ export default function UserTable() {
                       )}
                     </div>
                   </td>
-                  <td style={{padding:'16px',fontSize:13,color:'#6b7280'}}>
+                  <td style={{padding:'16px',fontSize:13,color:'var(--muted)'}}>
                     {u.liaison_ebrigade_id || u.liaisonId ? (
                       <span style={{display:'inline-block',padding:'4px 8px',background:'#e0f2fe',color:'#0369a1',borderRadius:4,fontSize:12}}>
                         {u.liaison_ebrigade_id || u.liaisonId}
                       </span>
                     ) : (
-                      <span style={{color:'#d1d5db'}}>-</span>
+                      <span style={{color:'var(--muted)'}}>-</span>
                     )}
                   </td>
                   <td style={{padding:'16px',textAlign:'center'}}>

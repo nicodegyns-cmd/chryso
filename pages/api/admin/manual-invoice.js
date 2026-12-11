@@ -30,8 +30,8 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
       body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #111; font-size: 12px; margin: 28px }
       .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px }
       .left-brand { display: flex; flex-direction: column; gap: 8px; align-items: flex-start }
-      .logo-wrap { width: 200px; height: 200px; display: flex; align-items: center; justify-content: center }
-      .logo-wrap img { max-width: 180px; max-height: 180px; width: auto; height: auto; object-fit: contain }
+      .logo-wrap { display: flex; align-items: flex-start; justify-content: flex-start; margin: 0 0 6px -4px }
+      .logo-wrap img { height: 120px; width: auto; max-width: 150px; object-fit: contain; display: block }
       .provider .name { font-weight: 800; font-size: 18px }
       .provider .meta { color: #444; margin-top: 4px }
       .right-meta { text-align: right }
@@ -54,6 +54,9 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
       tr.analytic-header td { background: #eef2ff; font-size: 11px; padding: 5px 8px; border-bottom: 1px solid #c7d2fe }
       tr.subtotal td { background: #f9fafb; font-style: italic; font-size: 11px }
       .footer { clear: both; margin-top: 36px; font-size: 11px; color: #666 }
+      .vat-exemption { margin-top: 10px; font-size: 10px; color: #444; line-height: 1.4 }
+      .mandate-notice { margin-top: 14px; padding-top: 10px; border-top: 1px solid #dbe3ef; font-size: 10px; color: #334155; line-height: 1.45 }
+      .mandate-notice .mandate-line { font-weight: 700; color: #1e3a8a; margin-bottom: 2px }
     </style>
   </head>
   <body>
@@ -83,6 +86,7 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
           <div>Croix-Rouge de Belgique</div>
           <div>Medical Team Bruxelles Capitale</div>
           <div class="small-muted">Rue Rempart des Moines 78, 1000 Bruxelles</div>
+          <div>BE0406.729.809</div>
         </div>
       </div>
     </div>
@@ -114,6 +118,11 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
         </tr>
       </tfoot>
     </table>
+    <div class="vat-exemption">Exemption de TVA : Prestations de soins médicaux ou infirmiers à finalité thérapeutique – Article 44, § 1er, 1°, du Code de la TVA.</div>
+    <div class="mandate-notice">
+      <div class="mandate-line">SIRONA CONSULT SRL | Mandataire de facturation | BCE BE0776.698.596</div>
+      <div>Facture établie par Sirona Consult SRL, en qualité de mandataire, au nom et pour le compte du professionnel de santé identifié ci-dessus.</div>
+    </div>
 
     <div class="footer">
       <div>Prière de régler ce montant par virement bancaire sur le compte suivant : ${escHtml(userAccount || '-')}</div>
@@ -290,8 +299,9 @@ export default async function handler(req, res) {
     let logoDataUri = null
     try {
       const candidates = [
-        path.join(process.cwd(), 'public', 'assets', 'med team logo.png'),
+        path.join(process.cwd(), 'public', 'assets', 'logo-invoice.png'),
         path.join(process.cwd(), 'public', 'assets', 'logo.png'),
+        path.join(process.cwd(), 'public', 'assets', 'med team logo.png'),
       ]
       for (const c of candidates) {
         if (fs.existsSync(c)) {

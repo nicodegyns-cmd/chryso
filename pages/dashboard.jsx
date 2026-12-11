@@ -23,10 +23,10 @@ export default function DashboardPage() {
     
     async function checkStatus() {
       try {
-        const res = await fetch('/api/admin/users')
+        const res = await fetch('/api/user/me')
+        if (!res.ok) return
         const data = await res.json()
-        const list = data.users || []
-        const me = list.find((u) => (u.email || '').toLowerCase() === userEmail.toLowerCase())
+        const me = data.user
         
         if (!me) return
         
@@ -35,7 +35,7 @@ export default function DashboardPage() {
         console.log('[dashboard] User data:', me)
         
         // Priority 1: If onboarding not complete, go to profile (only for INFI/MED roles)
-        const mustCompleteRoles = ['INFI', 'MED', 'infirmier', 'medecin']
+        const mustCompleteRoles = ['INFI', 'MED', 'dispatcheur', 'infirmier', 'medecin']
         if (me.must_complete_profile && mustCompleteRoles.some(r => me.role?.includes(r))) {
           router.push('/profile')
         }
@@ -117,12 +117,12 @@ export default function DashboardPage() {
     }
   }, [userEmail])
 
-  // Redirect comptabilité users to comptabilite page
+  // Redirect specialized roles away from the prestations dashboard
   React.useEffect(() => {
-    // Only redirect if userRole has been initialized
     if (userRole !== null && userRole === 'comptabilite') {
-      console.log('[dashboard.jsx] redirecting comptabilite user to /comptabilite')
       router.push('/comptabilite')
+    } else if (userRole === 'dispatcheur') {
+      router.push('/dispatcheur')
     }
   }, [userRole, router])
 
@@ -131,7 +131,7 @@ export default function DashboardPage() {
       <AdminHeader onToggleSidebar={() => setSidebarOpen(v=>!v)} />
       <UserSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <main className="admin-content" onClick={() => { if (sidebarOpen) setSidebarOpen(false) }}>
-        {userRole === 'comptabilite' ? (
+        {userRole === 'comptabilite' || userRole === 'dispatcheur' ? (
           <div style={{padding: 40, textAlign: 'center', color: '#6b7280'}}>
             <div style={{fontSize: 14}}>⏳ Redirection en cours...</div>
           </div>

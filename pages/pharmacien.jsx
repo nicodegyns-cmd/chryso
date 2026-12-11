@@ -310,8 +310,8 @@ export default function PharmacienPage() {
               </p>
 
               {ribStatus === 'approved' && (
-                <div style={{ padding: '12px 16px', background: '#d1fae5', border: '1px solid #6ee7b7', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: '#065f46', fontWeight: 600 }}>
-                  <span style={{ fontSize: 20 }}>✅</span> RIB validé — aucune action requise
+                <div style={{ padding: '12px 16px', background: '#d1fae5', border: '1px solid #6ee7b7', borderRadius: 10, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, color: '#065f46', fontWeight: 600 }}>
+                  <span style={{ fontSize: 20 }}>✅</span> RIB validé — vous pouvez en soumettre un nouveau si besoin
                 </div>
               )}
               {ribStatus === 'pending' && (
@@ -330,10 +330,10 @@ export default function PharmacienPage() {
                 </div>
               )}
 
-              {ribStatus !== 'approved' && ribStatus !== null && ribStatus !== 'pending' && (
+              {ribStatus !== null && ribStatus !== 'pending' && (
                 <div style={{ marginTop: 14 }}>
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                    {ribStatus === 'rejected' ? 'Soumettre un nouveau RIB (PDF)' : 'Soumettre votre RIB (PDF)'}
+                    {ribStatus === 'approved' ? 'Soumettre un nouveau RIB (PDF)' : ribStatus === 'rejected' ? 'Soumettre un nouveau RIB (PDF)' : 'Soumettre votre RIB (PDF)'}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                     <label style={{

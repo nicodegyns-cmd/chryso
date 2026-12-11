@@ -51,7 +51,7 @@ export default async function handler(req, res) {
     try {
       const { send } = require('../../../../../services/emailService')
       const appName = process.env.APP_NAME || 'Fenix'
-      const appUrl = process.env.APP_URL || 'https://www.sirona-consult.be'
+      const appUrl = process.env.APP_URL || 'https://fenix.nexio7.be'
       
       const html = `<p>Bonjour ${user.first_name || ''},</p>
 <p>Votre compte a été <strong>validé et activé</strong> par l'administration.</p>

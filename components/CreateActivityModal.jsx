@@ -9,6 +9,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
   const [payType, setPayType] = useState('Permanence')
   const [ebrigadeType, setEbrigadeType] = useState('Permanence')  // Activity type selector
   const [hourEntryType, setHourEntryType] = useState('auto') // 'auto', 'garde', 'simple'
+  const [enableTravelAllowance, setEnableTravelAllowance] = useState(false)
   const [date, setDate] = useState('')
   const [remuInfi, setRemuInfi] = useState('')
   const [remuMed, setRemuMed] = useState('')
@@ -23,37 +24,46 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
   const EBRIGADE_TYPES = ['Permanence', 'Garde', 'RMP', 'APS', 'Sortie', 'Formation', 'Réunion']
 
   useEffect(()=>{ if(open) loadAnalytics() }, [open])
+
+  function resetForm() {
+    setAnalyticId('')
+    setPayType('Permanence')
+    setEbrigadeType('Permanence')
+    setHourEntryType('auto')
+    setEnableTravelAllowance(false)
+    setDate('')
+    setRemuInfi('')
+    setRemuMed('')
+    setRemuSortieInfi('')
+    setRemuSortieMed('')
+    setRemuOvertimeInfi('')
+    setRemuOvertimeMed('')
+    setSelectedEbrigadeAnalytics([])
+    setEbrigadePatternInput('')
+    setError(null)
+  }
+
   useEffect(() => {
     if (initial) {
       setAnalyticId(initial.analytic_id ? String(initial.analytic_id) : (initial.analytic_id === 0 ? '0' : ''))
       setPayType(initial.pay_type || 'Permanence')
       setEbrigadeType(initial.ebrigade_activity_type || initial.pay_type || 'Permanence')
       setHourEntryType(initial.hour_entry_type || 'auto')
-      setDate(initial.date || '')
+      setEnableTravelAllowance(!!initial.enable_travel_allowance)
+      setDate(initial.date ? String(initial.date).slice(0, 10) : '')
       setRemuInfi(typeof initial.remuneration_infi !== 'undefined' && initial.remuneration_infi !== null ? String(initial.remuneration_infi) : '')
       setRemuMed(typeof initial.remuneration_med !== 'undefined' && initial.remuneration_med !== null ? String(initial.remuneration_med) : '')
       setRemuSortieInfi(typeof initial.remuneration_sortie_infi !== 'undefined' && initial.remuneration_sortie_infi !== null ? String(initial.remuneration_sortie_infi) : '')
       setRemuSortieMed(typeof initial.remuneration_sortie_med !== 'undefined' && initial.remuneration_sortie_med !== null ? String(initial.remuneration_sortie_med) : '')
       setRemuOvertimeInfi(typeof initial.remuneration_overtime_infi !== 'undefined' && initial.remuneration_overtime_infi !== null ? String(initial.remuneration_overtime_infi) : '')
       setRemuOvertimeMed(typeof initial.remuneration_overtime_med !== 'undefined' && initial.remuneration_overtime_med !== null ? String(initial.remuneration_overtime_med) : '')
-      setSelectedEbrigadeAnalytics(initial.ebrigade_analytics || []) // Load existing selections
+      setSelectedEbrigadeAnalytics(initial.ebrigade_analytics || [])
       setError(null)
-    } else if (!open) {
-      // reset when modal closed
-      setAnalyticId('')
-      setPayType('Permanence')
-      setEbrigadeType('Permanence')
-      setHourEntryType('auto')
-      setDate('')
-      setRemuInfi('')
-      setRemuMed('')
-      setRemuSortieInfi('')
-      setRemuSortieMed('')
-      setRemuOvertimeInfi('')
-      setRemuOvertimeMed('')
-      setSelectedEbrigadeAnalytics([])
-      setEbrigadePatternInput('')
-      setError(null)
+    } else if (open) {
+      // Create mode: always start clean (avoid leftover rates from a previous edit)
+      resetForm()
+    } else {
+      resetForm()
     }
   }, [initial, open])
 
@@ -95,6 +105,13 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
     setIsSaving(true)
     try {
       const selected = analytics.find(a => Number(a.id) === Number(analyticId))
+      const isEdit = initial && (initial.id || initial.id === 0)
+      // On update: empty rate fields are omitted so we never wipe existing DB rates with null.
+      // On create: empty → null is fine.
+      const rateOrOmit = (raw, parsed) => {
+        if (raw === '') return isEdit ? undefined : null
+        return parsed
+      }
       const payload = {
         analytic_id: Number(analyticId),
         analytic_name: selected ? selected.name : '',
@@ -102,14 +119,20 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
         pay_type: payType,
         ebrigade_activity_type: ebrigadeType,
         hour_entry_type: hourEntryType === 'auto' ? null : hourEntryType,
+        enable_travel_allowance: !!enableTravelAllowance,
         date: date || null,
-        remuneration_infi: infi,
-        remuneration_med: med,
-        remuneration_sortie_infi: sortieInfi,
-        remuneration_sortie_med: sortieMed,
-        remuneration_overtime_infi: overtimeInfi,
-        remuneration_overtime_med: overtimeMed,
-        ebrigade_analytics: selectedEbrigadeAnalytics // Send selected eBrigade analytics
+        ebrigade_analytics: selectedEbrigadeAnalytics
+      }
+      const remuFields = {
+        remuneration_infi: rateOrOmit(remuInfi, infi),
+        remuneration_med: rateOrOmit(remuMed, med),
+        remuneration_sortie_infi: rateOrOmit(remuSortieInfi, sortieInfi),
+        remuneration_sortie_med: rateOrOmit(remuSortieMed, sortieMed),
+        remuneration_overtime_infi: rateOrOmit(remuOvertimeInfi, overtimeInfi),
+        remuneration_overtime_med: rateOrOmit(remuOvertimeMed, overtimeMed),
+      }
+      for (const [k, v] of Object.entries(remuFields)) {
+        if (typeof v !== 'undefined') payload[k] = v
       }
       console.log('[CreateActivityModal] SUBMITTING:', {
         payType: payType,
@@ -117,7 +140,6 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
         selectedEbrigadeAnalytics: selectedEbrigadeAnalytics,
         payload: payload
       })
-      const isEdit = initial && (initial.id || initial.id === 0)
       if (isEdit && typeof onUpdate === 'function') {
         onUpdate(initial.id, payload)
       } else {
@@ -148,7 +170,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
             {/* Section: Analytique */}
             <div style={{borderLeft:'3px solid #10b981',paddingLeft:16}}>
               <label style={{display:'block',marginBottom:12}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>📊 Analytique locale</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>📊 Analytique locale</strong>
                 <select 
                   value={analyticId} 
                   onChange={e=>setAnalyticId(e.target.value)} 
@@ -163,7 +185,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
 
             {/* Section: Mapping eBrigade by NAME PATTERNS */}
             <div style={{borderLeft:'3px solid #0ea5e9',paddingLeft:16,background:'#f0f9ff',padding:'12px',borderRadius:6}}>
-              <strong style={{display:'block',marginBottom:8,color:'#1f2937',fontSize:14}}>🔗 Associer à des analytiques eBrigade (par nom)</strong>
+              <strong style={{display:'block',marginBottom:8,color:'var(--text)',fontSize:14}}>🔗 Associer à des analytiques eBrigade (par nom)</strong>
               <small style={{display:'block',marginBottom:10,color:'#0369a1',fontSize:12}}>Tapez le nom eBrigade (ex: "Permanence INFI") → All matching codes will be associated</small>
               
               <div style={{display:'flex',gap:8,alignItems:'flex-end',marginBottom:12}}>
@@ -193,7 +215,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
               {selectedEbrigadeAnalytics.length > 0 ? (
                 <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
                   {selectedEbrigadeAnalytics.map(pattern => (
-                    <div key={pattern} style={{display:'flex',alignItems:'center',gap:6,background:'#dbeafe',color:'#1f2937',padding:'6px 12px',borderRadius:4,fontSize:13,fontWeight:'500'}}>
+                    <div key={pattern} style={{display:'flex',alignItems:'center',gap:6,background:'#dbeafe',color:'var(--text)',padding:'6px 12px',borderRadius:4,fontSize:13,fontWeight:'500'}}>
                       {pattern}
                       <button
                         type="button"
@@ -213,7 +235,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
             {/* Section: Lien eBrigade - NOW CONTROLS BOTH TYPES */}
             <div style={{borderLeft:'3px solid #8b5cf6',paddingLeft:16}}>
               <label style={{display:'block',marginBottom:12}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>🔗 Type d'Activité</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>🔗 Type d'Activité</strong>
                 <select 
                   value={ebrigadeType} 
                   onChange={e=> {
@@ -232,7 +254,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
             {/* Section: Type de saisie des heures */}
             <div style={{borderLeft:'3px solid #6366f1',paddingLeft:16}}>
               <label style={{display:'block',marginBottom:4}}>
-                <strong style={{display:'block',marginBottom:4,color:'#1f2937',fontSize:14}}>⏱️ Type de saisie des heures</strong>
+                <strong style={{display:'block',marginBottom:4,color:'var(--text)',fontSize:14}}>⏱️ Type de saisie des heures</strong>
                 <select
                   value={hourEntryType}
                   onChange={e => setHourEntryType(e.target.value)}
@@ -246,9 +268,27 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
               </label>
             </div>
 
+            {/* Section: Forfait déplacement */}
+            <div style={{borderLeft:'3px solid #0891b2',paddingLeft:16,background:'#ecfeff',padding:'12px 12px 12px 16px',borderRadius:6}}>
+              <label style={{display:'flex',alignItems:'flex-start',gap:10,cursor:'pointer',margin:0}}>
+                <input
+                  type="checkbox"
+                  checked={enableTravelAllowance}
+                  onChange={e => setEnableTravelAllowance(e.target.checked)}
+                  style={{marginTop:3,width:16,height:16,cursor:'pointer'}}
+                />
+                <span>
+                  <strong style={{display:'block',color:'#0e7490',fontSize:14}}>🚗 Activer le forfait déplacement</strong>
+                  <small style={{display:'block',marginTop:4,color:'#155e75',fontSize:12,lineHeight:1.4}}>
+                    Affiche le volet « Forfait déplacement » (zones Brabant / Liège-Hainaut-Namur / Luxembourg) dans le formulaire de demande des utilisateurs pour cette activité.
+                  </small>
+                </span>
+              </label>
+            </div>
+
             {/* Section: Rémunération */}
             <div style={{borderLeft:'3px solid #f59e0b',paddingLeft:16}}>
-              <strong style={{display:'block',marginBottom:12,color:'#1f2937',fontSize:14}}>💰 Rémunération</strong>
+              <strong style={{display:'block',marginBottom:12,color:'var(--text)',fontSize:14}}>💰 Rémunération</strong>
               <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:12}}>
                 <label style={{display:'block'}}>
                   <small style={{display:'block',marginBottom:4,color:'#6b7280',fontWeight:500}}>Type (synchronisé ci-dessus)</small>
@@ -256,7 +296,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
                     type="text" 
                     value={payType}
                     disabled
-                    style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,background:'#f3f4f6',cursor:'not-allowed'}}
+                    style={{width:'100%',padding:'10px 12px',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,background:'var(--row-alt)',cursor:'not-allowed'}}
                   />
                 </label>
                 <label style={{display:'block'}}>
@@ -364,7 +404,7 @@ export default function CreateActivityModal({ open, onClose, onCreate, initial, 
               <button 
                 type="button" 
                 onClick={onClose}
-                style={{padding:'10px 20px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
+                style={{padding:'10px 20px',background:'var(--row-alt)',border:'1px solid #d1d5db',borderRadius:6,fontSize:14,fontWeight:600,cursor:'pointer',transition:'all 0.2s'}}
                 onMouseEnter={(e) => e.target.style.background = '#e5e7eb'}
                 onMouseLeave={(e) => e.target.style.background = '#f3f4f6'}
               >

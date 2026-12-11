@@ -4,6 +4,8 @@
 // NE marque PAS les prestations "Facturé" — c'est le rôle de finalize-export.js.
 
 const { getPool } = require('../../../services/db')
+const { validatePrestationsForExport } = require('../../../services/invoiceExportGuards')
+const { calcGardeSortieAmounts, getStoredTotal, getGardeRate } = require('../../../services/invoiceLineCalc')
 const puppeteer = require('puppeteer')
 const fs = require('fs')
 const path = require('path')
@@ -22,7 +24,7 @@ export default async function handler(req, res) {
   let browser = null
   try {
     const pool = getPool()
-    const { prestation_ids } = req.body || {}
+    const { prestation_ids, existing_invoice_number } = req.body || {}
 
     if (!Array.isArray(prestation_ids) || prestation_ids.length === 0) {
       return res.status(400).json({ error: 'prestation_ids requis' })
@@ -47,12 +49,14 @@ export default async function handler(req, res) {
         an.analytic_type AS analytic_identifier,
         an.account_number AS analytic_account_number,
         COALESCE(act_r.remuneration_sortie_infi, 0) AS act_sortie_infi,
-        COALESCE(act_r.remuneration_sortie_med,  0) AS act_sortie_med
+        COALESCE(act_r.remuneration_sortie_med,  0) AS act_sortie_med,
+        COALESCE(act_r.remuneration_infi, 0) AS act_garde_infi,
+        COALESCE(act_r.remuneration_med, 0) AS act_garde_med
       FROM prestations p
       LEFT JOIN users u  ON p.user_id = u.id
       LEFT JOIN analytics an ON p.analytic_id = an.id
       LEFT JOIN LATERAL (
-        SELECT remuneration_sortie_infi, remuneration_sortie_med
+        SELECT remuneration_sortie_infi, remuneration_sortie_med, remuneration_infi, remuneration_med
         FROM activities
         WHERE (p.activity_id IS NOT NULL AND id = p.activity_id)
            OR (p.activity_id IS NULL AND analytic_id = p.analytic_id)
@@ -66,6 +70,16 @@ export default async function handler(req, res) {
     const rows = result.rows || []
     if (rows.length === 0) return res.status(404).json({ error: 'Prestations non trouvées' })
 
+    const repairMode = !!existing_invoice_number
+    const billableCheck = validatePrestationsForExport(rows, { repairMode })
+    if (!billableCheck.ok) {
+      return res.status(billableCheck.status).json({
+        error: billableCheck.error,
+        message: billableCheck.message,
+        prestation_id: billableCheck.prestation_id,
+      })
+    }
+
     const first = rows[0]
     const userName = first.company_name ||
       `${first.user_first_name || ''} ${first.user_last_name || ''}`.trim() ||
@@ -75,8 +89,9 @@ export default async function handler(req, res) {
     let logoDataUri = null
     try {
       const candidates = [
-        path.join(process.cwd(), 'public', 'assets', 'med team logo.png'),
+        path.join(process.cwd(), 'public', 'assets', 'logo-invoice.png'),
         path.join(process.cwd(), 'public', 'assets', 'logo.png'),
+        path.join(process.cwd(), 'public', 'assets', 'med team logo.png'),
       ]
       for (const c of candidates) {
         if (fs.existsSync(c)) {
@@ -91,24 +106,32 @@ export default async function handler(req, res) {
 
     const fallbackLogo = `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='76' height='76'><circle cx='38' cy='38' r='36' fill='%23fff' stroke='%23e33' stroke-width='6'/><text x='50%' y='52%' font-size='28' text-anchor='middle' fill='%23e33' font-family='Arial' dy='.3em'>+</text></svg>`
 
-    // 3. Numéro de facture (séquence annuelle)
+    // 3. Numéro de facture (séquence annuelle, ou conservation du numéro existant en mode réparation)
     const year = new Date().getFullYear()
     const invoiceDate = new Date().toLocaleDateString('fr-FR')
-    const maxInvRes = await pool.query(
-      `SELECT invoice_number FROM prestations
-       WHERE invoice_number LIKE $1
-       ORDER BY CAST(SPLIT_PART(invoice_number, '-', 2) AS INTEGER) DESC
-       LIMIT 1`,
-      [`${year}-%`]
-    )
-    let nextNum = 1
-    const invRows = maxInvRes.rows || []
-    if (invRows.length > 0 && invRows[0].invoice_number) {
-      const parts = String(invRows[0].invoice_number).split('-')
-      const n = parseInt(parts[1] || '0', 10)
-      if (!isNaN(n)) nextNum = n + 1
+    let invoiceNumber
+    if (existing_invoice_number) {
+      if (!/^[0-9]{4}-[0-9]+$/.test(String(existing_invoice_number))) {
+        return res.status(400).json({ error: 'Numéro de facture invalide' })
+      }
+      invoiceNumber = String(existing_invoice_number)
+    } else {
+      const maxInvRes = await pool.query(
+        `SELECT invoice_number FROM prestations
+         WHERE invoice_number LIKE $1
+         ORDER BY CAST(SPLIT_PART(invoice_number, '-', 2) AS INTEGER) DESC
+         LIMIT 1`,
+        [`${year}-%`]
+      )
+      let nextNum = 1
+      const invRows = maxInvRes.rows || []
+      if (invRows.length > 0 && invRows[0].invoice_number) {
+        const parts = String(invRows[0].invoice_number).split('-')
+        const n = parseInt(parts[1] || '0', 10)
+        if (!isNaN(n)) nextNum = n + 1
+      }
+      invoiceNumber = `${year}-${String(nextNum).padStart(5, '0')}`
     }
-    const invoiceNumber = `${year}-${String(nextNum).padStart(5, '0')}`
 
     // 4. Grouper par analytique et construire le HTML de la table
     const analyticMap = new Map()
@@ -140,18 +163,8 @@ export default async function handler(req, res) {
 
       for (const p of ag.items) {
         const isMed = (p.user_role || '').toUpperCase().includes('MED')
-        // combinedTotal = montant stocké = (garde_h × taux_garde) + (sortie_h × taux_sortie)
-        const combinedTotal = isMed
-          ? Number(p.remuneration_med || p.remuneration_infi || 0)
-          : Number(p.remuneration_infi || p.remuneration_med || 0)
-        // sortieRate = taux horaire de sortie (stocké depuis l'activité, non multiplié par les heures)
-        // Fallback sur act_sortie_infi/med si remuneration_sortie non renseigné sur la prestation
-        const sortieRate = isMed
-          ? (Number(p.remuneration_sortie_med) || Number(p.act_sortie_med) || Number(p.remuneration_sortie_infi) || Number(p.act_sortie_infi) || 0)
-          : (Number(p.remuneration_sortie_infi) || Number(p.act_sortie_infi) || Number(p.remuneration_sortie_med) || Number(p.act_sortie_med) || 0)
-
-        const gardeH = Number(p.garde_hours || 0)
-        const sortieH = Number(p.sortie_hours || 0)
+        const combinedTotal = getStoredTotal(p, isMed)
+        const { sAmtCalc, gAmtCalc, gardeUnitPrice, sortieRate, gardeH, sortieH, combinedTotal: computedCombined } = calcGardeSortieAmounts(p, isMed)
         const overtimeH = Number(p.overtime_hours || 0)
         const expenses = Number(p.expense_amount || 0)
         const travelAllowance = Number(p.travel_allowance || 0)
@@ -169,16 +182,14 @@ export default async function handler(req, res) {
           continue
         }
 
-        // Part sortie du total : taux_sortie × sortie_h
-        const sAmtCalc = +(sortieRate * sortieH).toFixed(2)
-        // Part garde du total : combinedTotal - sAmtCalc (évite le double comptage)
-        const gAmtCalc = +(combinedTotal - sAmtCalc).toFixed(2)
-        const gardeUnitPrice = gardeH > 0 ? Number((gAmtCalc / gardeH).toFixed(2)) : 0
         const baseH = Number(p.hours_actual || 0)
-        const fallbackUnitPrice = baseH > 0 ? Number((combinedTotal / baseH).toFixed(2)) : 0
+        const effectiveTotal = gardeH > 0 || sortieH > 0
+          ? +(gAmtCalc + sAmtCalc).toFixed(2)
+          : (combinedTotal > 0 ? combinedTotal : computedCombined)
+        const fallbackUnitPrice = baseH > 0 ? Number((effectiveTotal / baseH).toFixed(2)) : 0
 
         if (gardeH > 0 || sortieH > 0) {
-          if (gardeH > 0) {
+          if (gardeH > 0 && gAmtCalc !== 0) {
             tableBodyHtml += `<tr><td>Prestation — ${prestDate} — ${codeRef}${ebrigadeSuffix} / Garde</td><td>${gardeH}</td><td>${fmt(gardeUnitPrice)}€</td><td>${fmt(gAmtCalc)}€</td></tr>`
             analyticTotal += gAmtCalc
           }
@@ -187,12 +198,13 @@ export default async function handler(req, res) {
             analyticTotal += sAmtCalc
           }
           if (overtimeH > 0) {
-            const oAmt = +(gardeUnitPrice * overtimeH).toFixed(2)
-            tableBodyHtml += `<tr><td>Heures supplémentaires — ${prestDate} — ${codeRef}${ebrigadeSuffix}</td><td>${overtimeH}</td><td>${fmt(gardeUnitPrice)}€</td><td>${fmt(oAmt)}€</td></tr>`
+            const otRate = gardeUnitPrice || getGardeRate(p, isMed)
+            const oAmt = +(otRate * overtimeH).toFixed(2)
+            tableBodyHtml += `<tr><td>Heures supplémentaires — ${prestDate} — ${codeRef}${ebrigadeSuffix}</td><td>${overtimeH}</td><td>${fmt(otRate)}€</td><td>${fmt(oAmt)}€</td></tr>`
             analyticTotal += oAmt
           }
         } else {
-          const lineAmt = +combinedTotal.toFixed(2)
+          const lineAmt = +(combinedTotal > 0 ? combinedTotal : computedCombined).toFixed(2)
           if (baseH > 0) {
             tableBodyHtml += `<tr><td>Prestation — ${prestDate} — ${codeRef}${ebrigadeSuffix}${payType ? ' / ' + payType : ''}</td><td>${baseH}</td><td>${fmt(fallbackUnitPrice)}€</td><td>${fmt(lineAmt)}€</td></tr>`
           } else {
@@ -271,12 +283,27 @@ export default async function handler(req, res) {
     const safeName = userName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)
     const filename = `facture-${invoiceNumber}-${safeName}-${Date.now()}.pdf`
     fs.writeFileSync(path.join(exportsDir, filename), pdfBuffer)
+    try {
+      const { writePdfMeta } = require('../../../services/userInvoiceDiskFallback')
+      writePdfMeta(path.join(exportsDir, filename), {
+        analytic_name: ag0.name || null,
+        invoice_number: invoiceNumber,
+      })
+    } catch (_) { /* ignore */ }
     const userPdfUrl = `/api/exports/download?file=${encodeURIComponent(filename)}`
 
-    // 8. Mettre à jour invoice_number + pdf_url en base
+    // 8. Mettre à jour invoice_number + pdf_url en base (toutes les prestations du lot)
     await pool.query(
       `UPDATE prestations SET invoice_number = $1, pdf_url = $2 WHERE id = ANY($3)`,
       [invoiceNumber, userPdfUrl, prestation_ids]
+    )
+    // Propager le PDF à toute prestation déjà marquée avec ce numéro (cohérence listing)
+    await pool.query(
+      `UPDATE prestations SET pdf_url = $1, updated_at = NOW()
+       WHERE invoice_number = $2
+         AND (pdf_url IS NULL OR TRIM(pdf_url) = '')
+         AND COALESCE(status, '') != 'Annulé'`,
+      [userPdfUrl, invoiceNumber]
     )
 
     return res.status(200).json({
@@ -313,8 +340,8 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
       body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #111; font-size: 12px; margin: 28px }
       .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px }
       .left-brand { display: flex; flex-direction: column; gap: 8px; align-items: flex-start }
-      .logo-wrap { width: 200px; height: 200px; display: flex; align-items: center; justify-content: center }
-      .logo-wrap img { max-width: 180px; max-height: 180px; width: auto; height: auto; object-fit: contain }
+      .logo-wrap { display: flex; align-items: flex-start; justify-content: flex-start; margin: 0 0 6px -4px }
+      .logo-wrap img { height: 120px; width: auto; max-width: 150px; object-fit: contain; display: block }
       .provider .name { font-weight: 800; font-size: 18px }
       .provider .meta { color: #444; margin-top: 4px }
       .right-meta { text-align: right }
@@ -336,6 +363,9 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
       tr.analytic-header td { background: #eef2ff; font-size: 11px; padding: 5px 8px; border-bottom: 1px solid #c7d2fe }
       tr.subtotal td { background: #f9fafb; font-style: italic; font-size: 11px }
       .footer { clear: both; margin-top: 36px; font-size: 11px; color: #666 }
+      .vat-exemption { margin-top: 10px; font-size: 10px; color: #444; line-height: 1.4 }
+      .mandate-notice { margin-top: 14px; padding-top: 10px; border-top: 1px solid #dbe3ef; font-size: 10px; color: #334155; line-height: 1.45 }
+      .mandate-notice .mandate-line { font-weight: 700; color: #1e3a8a; margin-bottom: 2px }
     </style>
   </head>
   <body>
@@ -364,6 +394,7 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
           <div>Croix-Rouge de Belgique</div>
           <div>Medical Team Bruxelles Capitale</div>
           <div class="small-muted">Rue Rempart des Moines 78, 1000 Bruxelles</div>
+          <div>BE0406.729.809</div>
         </div>
       </div>
     </div>
@@ -395,6 +426,11 @@ function buildInvoiceHtml({ logoDataUri, userName, userAddress, userBce, userAcc
         </tr>
       </tfoot>
     </table>
+    <div class="vat-exemption">Exemption de TVA : Prestations de soins médicaux ou infirmiers à finalité thérapeutique – Article 44, § 1er, 1°, du Code de la TVA.</div>
+    <div class="mandate-notice">
+      <div class="mandate-line">SIRONA CONSULT SRL | Mandataire de facturation | BCE BE0776.698.596</div>
+      <div>Facture établie par Sirona Consult SRL, en qualité de mandataire, au nom et pour le compte du professionnel de santé identifié ci-dessus.</div>
+    </div>
 
     <div class="footer">
       <div>Prière de régler ce montant par virement bancaire sur le compte suivant : ${escHtml(userAccount || '-')}</div>

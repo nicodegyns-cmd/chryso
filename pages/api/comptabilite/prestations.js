@@ -1,5 +1,6 @@
 // pages/api/comptabilite/prestations.js
 import { getPool } from '../../../services/db'
+const { computePrestationLineTotal, isMedRole } = require('../../../services/invoiceLineCalc')
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -11,7 +12,7 @@ export default async function handler(req, res) {
     const { status, date_from, date_to, invoice_number, updated_from, updated_to, pdf_ts_min, pdf_ts_max } = req.query
 
     let sql = `
-      SELECT 
+      SELECT
         p.id,
         p.user_id,
         p.analytic_id,
@@ -20,47 +21,17 @@ export default async function handler(req, res) {
         COALESCE(a.name, 'Non assigné') AS analytic_name,
         COALESCE(a.code, '') AS analytic_code,
         COALESCE(act_direct.pay_type, act_analytic.pay_type) AS activity_type,
-        COALESCE(p.remuneration_infi, p.remuneration_med) AS remuneration_base,
         p.overtime_hours,
         p.hours_actual,
         p.garde_hours,
         p.sortie_hours,
-        CASE
-          -- Stored totals exist and are non-zero: use them (with overtime adjustment if needed)
-          WHEN COALESCE(p.remuneration_infi, p.remuneration_med, 0) > 0
-            AND COALESCE(p.overtime_hours, 0) > 0
-            AND (COALESCE(p.hours_actual, 0) + COALESCE(p.garde_hours, 0) + COALESCE(p.sortie_hours, 0)) > 0
-          THEN COALESCE(p.remuneration_infi, p.remuneration_med, 0)
-               + (COALESCE(p.overtime_hours, 0)
-                  * (COALESCE(p.remuneration_infi, p.remuneration_med, 0)
-                     / (COALESCE(p.hours_actual, 0) + COALESCE(p.garde_hours, 0) + COALESCE(p.sortie_hours, 0))))
-          WHEN COALESCE(p.remuneration_infi, p.remuneration_med, 0) > 0
-          THEN COALESCE(p.remuneration_infi, p.remuneration_med, 0)
-          -- Fallback: stored totals are NULL/0 — recalculate from hours × activity rates
-          -- Use act_direct (via activity_id) first, then act_analytic (via analytic_id) as fallback
-          WHEN (act_direct.id IS NOT NULL OR act_analytic.id IS NOT NULL)
-            AND (COALESCE(p.garde_hours, 0) + COALESCE(p.sortie_hours, 0) + COALESCE(p.hours_actual, 0)) > 0
-          THEN
-            CASE
-              WHEN u.role ILIKE '%med%' AND u.role NOT ILIKE '%infi%' THEN
-                (COALESCE(p.garde_hours, 0) + COALESCE(p.hours_actual, 0))
-                  * COALESCE(act_direct.remuneration_med, act_analytic.remuneration_med, 30)
-                + COALESCE(p.sortie_hours, 0)
-                  * COALESCE(act_direct.remuneration_sortie_med, act_direct.remuneration_med,
-                             act_analytic.remuneration_sortie_med, act_analytic.remuneration_med, 30)
-                + COALESCE(p.overtime_hours, 0)
-                  * COALESCE(act_direct.remuneration_med, act_analytic.remuneration_med, 30)
-              ELSE
-                (COALESCE(p.garde_hours, 0) + COALESCE(p.hours_actual, 0))
-                  * COALESCE(act_direct.remuneration_infi, act_analytic.remuneration_infi, 20)
-                + COALESCE(p.sortie_hours, 0)
-                  * COALESCE(act_direct.remuneration_sortie_infi, act_direct.remuneration_infi,
-                             act_analytic.remuneration_sortie_infi, act_analytic.remuneration_infi, 20)
-                + COALESCE(p.overtime_hours, 0)
-                  * COALESCE(act_direct.remuneration_infi, act_analytic.remuneration_infi, 20)
-            END
-          ELSE 0
-        END + COALESCE(p.travel_allowance, 0) AS remuneration,
+        p.remuneration_infi,
+        p.remuneration_med,
+        p.remuneration_sortie_infi,
+        p.remuneration_sortie_med,
+        p.expense_amount,
+        p.travel_allowance,
+        p.pay_type,
         p.date,
         p.status,
         p.created_at,
@@ -69,13 +40,16 @@ export default async function handler(req, res) {
         u.first_name,
         u.last_name,
         u.email,
-        CONCAT(u.first_name, ' ', u.last_name) as user_name
+        u.role AS user_role,
+        CONCAT(u.first_name, ' ', u.last_name) as user_name,
+        COALESCE(act_r.remuneration_sortie_infi, 0) AS act_sortie_infi,
+        COALESCE(act_r.remuneration_sortie_med, 0) AS act_sortie_med,
+        COALESCE(act_r.remuneration_infi, 0) AS act_garde_infi,
+        COALESCE(act_r.remuneration_med, 0) AS act_garde_med
       FROM prestations p
       LEFT JOIN users u ON p.user_id = u.id
       LEFT JOIN analytics a ON p.analytic_id = a.id
-      -- Primary join: via activity_id (prestations déclarées via eBrigade)
       LEFT JOIN activities act_direct ON p.activity_id = act_direct.id
-      -- Fallback join: via analytic_id (encodage manuel sans activity_id)
       LEFT JOIN LATERAL (
         SELECT id, remuneration_infi, remuneration_med, remuneration_sortie_infi, remuneration_sortie_med, pay_type
         FROM activities
@@ -85,17 +59,25 @@ export default async function handler(req, res) {
         ORDER BY date DESC NULLS LAST
         LIMIT 1
       ) act_analytic ON true
+      LEFT JOIN LATERAL (
+        SELECT remuneration_sortie_infi, remuneration_sortie_med, remuneration_infi, remuneration_med
+        FROM activities
+        WHERE (p.activity_id IS NOT NULL AND id = p.activity_id)
+           OR (p.activity_id IS NULL AND analytic_id = p.analytic_id)
+        ORDER BY date DESC NULLS LAST
+        LIMIT 1
+      ) act_r ON true
       WHERE 1=1
     `
     const params = []
 
-    // Filter by status - handle both French DB values and English UI keys
     if (status && status !== 'all') {
       if (status === 'sent_to_billing' || status === 'Envoyé à la facturation') {
-        // Catch both in case legacy data has English key
         params.push('Envoyé à la facturation')
         params.push('sent_to_billing')
         sql += ` AND p.status IN ($${params.length - 1}, $${params.length})`
+        // Include interrupted exports (invoice_number set but still "Envoyé…") so admins can recover them.
+        // Clean pending rows have empty invoice_number; UI separates the two.
       } else if (status === 'invoiced' || status === 'Facturé') {
         params.push('Facturé')
         sql += ` AND p.status = $${params.length}`
@@ -104,12 +86,10 @@ export default async function handler(req, res) {
         sql += ` AND p.status = $${params.length}`
       }
     } else if (!status) {
-      // Default: show prestations sent to billing
       params.push('Envoyé à la facturation')
       params.push('sent_to_billing')
       sql += ` AND p.status IN ($${params.length - 1}, $${params.length})`
     }
-    // status === 'all' → no filter, show everything
 
     if (date_from) {
       params.push(date_from)
@@ -144,8 +124,16 @@ export default async function handler(req, res) {
     sql += ` ORDER BY p.date DESC, p.created_at DESC`
 
     const result = await pool.query(sql, params)
-    const prestations = result.rows || result[0] || []
-    
+    const prestations = (result.rows || result[0] || []).map((p) => {
+      const billableStatus = p.status === 'Envoyé à la facturation' || p.status === 'sent_to_billing'
+      const hasInvoiceNumber = !!String(p.invoice_number || '').trim()
+      return {
+        ...p,
+        remuneration: computePrestationLineTotal(p, isMedRole(p.user_role)),
+        export_interrupted: billableStatus && hasInvoiceNumber,
+      }
+    })
+
     return res.status(200).json(prestations)
   } catch (err) {
     console.error('[api/comptabilite/prestations]', err)

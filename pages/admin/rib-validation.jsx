@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import AdminHeader from '../../components/AdminHeader'
 import AdminSidebar from '../../components/AdminSidebar'
+import { useAuthenticatedBlobUrl, openAuthenticatedUrl } from '../../hooks/useAuthenticatedBlobUrl'
 
 export default function RIBValidation() {
   const [tab, setTab] = useState('pending') // 'pending' | 'approved'
@@ -73,6 +74,17 @@ export default function RIBValidation() {
 
   const fmt = (bytes) => bytes ? (bytes / 1024).toFixed(1) + ' KB' : '-'
   const fmtDate = (d) => d ? new Date(d).toLocaleDateString('fr-FR') : '-'
+  const previewUrl = selected ? `/api/documents/serve?id=${selected.id}` : null
+  const { blobUrl: previewBlobUrl, loading: previewLoading, error: previewError } = useAuthenticatedBlobUrl(previewUrl)
+
+  async function openPreviewInNewTab() {
+    if (!previewUrl) return
+    try {
+      await openAuthenticatedUrl(previewUrl)
+    } catch (e) {
+      showToast(e.message || 'Impossible d\'ouvrir le document', 'error')
+    }
+  }
 
   return (
     <div className="admin-page-root">
@@ -100,12 +112,12 @@ export default function RIBValidation() {
             minWidth: 280,
             borderRight: '1px solid #e5e7eb',
             overflowY: 'auto',
-            background: '#f9fafb',
+            background:'var(--row-alt)',
             transition: 'width 0.2s ease',
             flexShrink: 0
           }}>
-            <div style={{ padding: '20px 16px 12px 16px', borderBottom: '1px solid #e5e7eb', background: '#fff' }}>
-              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#1f2937' }}>
+            <div style={{ padding: '20px 16px 12px 16px', borderBottom: '1px solid #e5e7eb', background:'var(--card)' }}>
+              <h1 style={{ margin: 0, fontSize: 18, fontWeight: 800, color:'var(--text)' }}>
                 Validation RIB
               </h1>
               {/* Tabs */}
@@ -129,7 +141,7 @@ export default function RIBValidation() {
               documents.length === 0 ? (
                 <div style={{ padding: 40, textAlign: 'center' }}>
                   <div style={{ fontSize: 40, marginBottom: 12 }}>✅</div>
-                  <div style={{ fontWeight: 600, color: '#374151' }}>Aucun document en attente</div>
+                  <div style={{ fontWeight: 600, color:'var(--text-secondary)' }}>Aucun document en attente</div>
                   <div style={{ fontSize: 13, color: '#9ca3af', marginTop: 4 }}>Tous les RIB ont été traités</div>
                 </div>
               ) : (
@@ -147,7 +159,7 @@ export default function RIBValidation() {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <div style={{ fontWeight: 600, color: '#1f2937', fontSize: 14 }}>{doc.user_name || 'Inconnu'}</div>
+                        <div style={{ fontWeight: 600, color:'var(--text)', fontSize: 14 }}>{doc.user_name || 'Inconnu'}</div>
                         <div style={{ fontSize: 11, color: '#9ca3af' }}>{fmtDate(doc.created_at)}</div>
                       </div>
                       <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{doc.email}</div>
@@ -169,7 +181,7 @@ export default function RIBValidation() {
               approvedDocs.length === 0 ? (
                 <div style={{ padding: 40, textAlign: 'center' }}>
                   <div style={{ fontSize: 40, marginBottom: 12 }}>📂</div>
-                  <div style={{ fontWeight: 600, color: '#374151' }}>Aucun document validé</div>
+                  <div style={{ fontWeight: 600, color:'var(--text-secondary)' }}>Aucun document validé</div>
                 </div>
               ) : (
                 <div style={{ padding: '8px 0' }}>
@@ -186,7 +198,7 @@ export default function RIBValidation() {
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <div style={{ fontWeight: 600, color: '#1f2937', fontSize: 14 }}>{doc.user_name || 'Inconnu'}</div>
+                        <div style={{ fontWeight: 600, color:'var(--text)', fontSize: 14 }}>{doc.user_name || 'Inconnu'}</div>
                         <div style={{ fontSize: 11, color: '#9ca3af' }}>{fmtDate(doc.validated_at || doc.created_at)}</div>
                       </div>
                       <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{doc.email}</div>
@@ -209,16 +221,16 @@ export default function RIBValidation() {
 
           {/* RIGHT: detail + PDF */}
           {selected && (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#fff' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', background:'var(--card)' }}>
 
               {/* Header */}
               <div style={{
                 padding: '16px 20px', borderBottom: '1px solid #e5e7eb',
                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                background: '#fff', flexShrink: 0
+                background:'var(--card)', flexShrink: 0
               }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: 16, color: '#1f2937' }}>{selected.user_name}</div>
+                  <div style={{ fontWeight: 700, fontSize: 16, color:'var(--text)' }}>{selected.user_name}</div>
                   <div style={{ fontSize: 13, color: '#6b7280' }}>{selected.email}</div>
                 </div>
                 <button onClick={() => { setSelected(null); setRejectMode(false) }}
@@ -231,11 +243,23 @@ export default function RIBValidation() {
 
                 {/* PDF iframe */}
                 <div style={{ flex: 1, background: '#374151', position: 'relative' }}>
-                  <iframe
-                    src={`/api/documents/serve?id=${selected.id}`}
-                    style={{ width: '100%', height: '100%', border: 'none' }}
-                    title="Aperçu RIB"
-                  />
+                  {previewLoading && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e5e7eb', fontSize: 14 }}>
+                      Chargement de l&apos;aperçu…
+                    </div>
+                  )}
+                  {previewError && !previewLoading && (
+                    <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fca5a5', fontSize: 14, padding: 20, textAlign: 'center' }}>
+                      {previewError}
+                    </div>
+                  )}
+                  {previewBlobUrl && !previewLoading && (
+                    <iframe
+                      src={previewBlobUrl}
+                      style={{ width: '100%', height: '100%', border: 'none' }}
+                      title="Aperçu RIB"
+                    />
+                  )}
                 </div>
 
                 {/* Side panel: info + actions */}
@@ -258,7 +282,7 @@ export default function RIBValidation() {
                     ].filter(([, v]) => v).map(([label, value]) => (
                       <div key={label} style={{ marginBottom: 8 }}>
                         <div style={{ fontSize: 11, color: '#9ca3af', fontWeight: 600 }}>{label}</div>
-                        <div style={{ fontSize: 13, color: '#1f2937', wordBreak: 'break-all' }}>{value}</div>
+                        <div style={{ fontSize: 13, color:'var(--text)', wordBreak: 'break-all' }}>{value}</div>
                       </div>
                     ))}
                   </div>
@@ -268,12 +292,12 @@ export default function RIBValidation() {
                     <div style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 10 }}>
                       Fichier
                     </div>
-                    <div style={{ fontSize: 12, color: '#374151', marginBottom: 4 }}>📄 {selected.name}</div>
+                    <div style={{ fontSize: 12, color:'var(--text-secondary)', marginBottom: 4 }}>📄 {selected.name}</div>
                     <div style={{ fontSize: 12, color: '#9ca3af' }}>{fmt(selected.file_size)} · {fmtDate(selected.created_at)}</div>
-                    <a href={`/api/documents/serve?id=${selected.id}`} target="_blank" rel="noopener noreferrer"
-                      style={{ display: 'inline-block', marginTop: 10, fontSize: 12, color: '#3b82f6', textDecoration: 'none', fontWeight: 500 }}>
+                    <button type="button" onClick={openPreviewInNewTab}
+                      style={{ display: 'inline-block', marginTop: 10, fontSize: 12, color: '#3b82f6', background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontWeight: 500 }}>
                       🔗 Ouvrir dans un nouvel onglet
-                    </a>
+                    </button>
                   </div>
 
                   {/* Actions */}
@@ -300,7 +324,7 @@ export default function RIBValidation() {
                           disabled={busy}
                           style={{
                             padding: '10px 16px', borderRadius: 8, border: '1px solid #fca5a5',
-                            background: '#fff', color: '#dc2626',
+                            background:'var(--card)', color: '#dc2626',
                             fontWeight: 600, fontSize: 14, cursor: busy ? 'not-allowed' : 'pointer'
                           }}
                         >
@@ -309,7 +333,7 @@ export default function RIBValidation() {
                       </div>
                     ) : (
                       <div>
-                        <div style={{ fontSize: 12, color: '#374151', marginBottom: 6, fontWeight: 600 }}>Raison du rejet :</div>
+                        <div style={{ fontSize: 12, color:'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>Raison du rejet :</div>
                         <textarea
                           value={rejectReason}
                           onChange={e => setRejectReason(e.target.value)}
@@ -338,8 +362,8 @@ export default function RIBValidation() {
                             onClick={() => { setRejectMode(false); setRejectReason('') }}
                             style={{
                               flex: 1, padding: '9px', borderRadius: 8,
-                              border: '1px solid #d1d5db', background: '#fff',
-                              color: '#374151', fontWeight: 600, fontSize: 13, cursor: 'pointer'
+                              border: '1px solid #d1d5db', background:'var(--card)',
+                              color:'var(--text-secondary)', fontWeight: 600, fontSize: 13, cursor: 'pointer'
                             }}
                           >
                             Annuler

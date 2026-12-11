@@ -17,8 +17,13 @@ export default function RIBUploadBanner({ email }) {
       if (!r.ok) { setRibStatus('none'); return }
       const data = await r.json()
       const docs = data.documents || []
-      // Take the most recent document — this banner is only used for RIB uploads
-      const rib = docs[0] || null
+      // Take the most recent active RIB (ignore replaced)
+      const rib = docs.find(d => {
+        const t = (d.type || '').toUpperCase()
+        const n = (d.name || '').toLowerCase()
+        const isRib = t === 'RIB' || n.includes('rib')
+        return isRib && d.validation_status !== 'replaced'
+      }) || docs.find(d => d.validation_status !== 'replaced') || null
       if (!rib) { setRibStatus('none'); return }
       setRibStatus(rib.validation_status || 'pending')
     } catch (e) {

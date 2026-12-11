@@ -92,7 +92,7 @@ export default function BulkImportUsers() {
         </div>
       </div>
 
-      <div style={{ padding: 16, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8 }}>
+      <div style={{ padding: 16, background:'var(--card)', border: '1px solid #e5e7eb', borderRadius: 8 }}>
         <label style={{ display: 'flex', flexDirection: 'column' }}>
           <span style={{ fontSize: 12, fontWeight: 600, color: '#6b7280', marginBottom: 6 }}>Coller le CSV</span>
           <textarea
@@ -114,25 +114,25 @@ export default function BulkImportUsers() {
       </div>
 
       {preview.length > 0 && (
-        <div style={{ padding: 16, background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 8 }}>
-          <h3 style={{ margin: '0 0 12px 0', fontSize: 14, fontWeight: 700, color: '#1f2937' }}>Aperçu ({preview.length} ligne(s))</h3>
+        <div style={{ padding: 16, background:'var(--row-alt)', border: '1px solid #e5e7eb', borderRadius: 8 }}>
+          <h3 style={{ margin: '0 0 12px 0', fontSize: 14, fontWeight: 700, color:'var(--text)' }}>Aperçu ({preview.length} ligne(s))</h3>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
               <thead>
                 <tr style={{ background: '#e5e7eb', borderBottom: '1px solid #d1d5db' }}>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Email</th>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Prénom</th>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Nom</th>
-                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Rôle</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Email</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Prénom</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Nom</th>
+                  <th style={{ padding: 8, textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Rôle</th>
                 </tr>
               </thead>
               <tbody>
                 {preview.slice(0, 5).map((row, i) => (
-                  <tr key={i} style={{ borderBottom: '1px solid #e5e7eb', background: i % 2 === 0 ? '#fff' : '#f9fafb' }}>
-                    <td style={{ padding: 8, color: '#1f2937' }}>{row.email}</td>
-                    <td style={{ padding: 8, color: '#1f2937' }}>{row.first_name}</td>
-                    <td style={{ padding: 8, color: '#1f2937' }}>{row.last_name}</td>
-                    <td style={{ padding: 8, color: '#1f2937' }}>{row.role || 'INFI'}</td>
+                  <tr key={i} style={{ borderBottom: '1px solid #e5e7eb', background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)' }}>
+                    <td style={{ padding: 8, color:'var(--text)' }}>{row.email}</td>
+                    <td style={{ padding: 8, color:'var(--text)' }}>{row.first_name}</td>
+                    <td style={{ padding: 8, color:'var(--text)' }}>{row.last_name}</td>
+                    <td style={{ padding: 8, color:'var(--text)' }}>{row.role || 'INFI'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -158,7 +158,7 @@ export default function BulkImportUsers() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>Total</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: '#1f2937' }}>{result.summary.total}</div>
+              <div style={{ fontSize: 18, fontWeight: 700, color:'var(--text)' }}>{result.summary.total}</div>
             </div>
             <div>
               <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>Créés</div>

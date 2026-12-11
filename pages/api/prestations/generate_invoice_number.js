@@ -15,27 +15,8 @@ export default async function handler(req, res){
 
     const updated = Object.assign({}, row)
 
-    // Generate invoice_number if missing
-    if (!updated.invoice_number){
-      try{
-        const year = new Date().getFullYear()
-        const like = `${year}-%`
-        const [resInv] = await pool.query('SELECT invoice_number FROM prestations WHERE invoice_number LIKE $1 ORDER BY invoice_number DESC LIMIT 1', [like])
-        let nextNum = 20001
-        if (resInv && resInv.length > 0 && resInv[0].invoice_number){
-          const parts = String(resInv[0].invoice_number).split('-')
-          const last = parts[1] || ''
-          const n = parseInt(last.replace(/^0+/, '') || '0', 10)
-          if (!isNaN(n)) nextNum = n + 1
-        }
-        const padded = String(nextNum).padStart(5, '0')
-        const newInv = `${year}-${padded}`
-        await pool.query('UPDATE prestations SET invoice_number = $1 WHERE id = $2', [newInv, id])
-        updated.invoice_number = newInv
-      }catch(e){ /* ignore */ }
-    }
-
-    // Generate request_ref if missing — produce a simple 5-digit prestation reference (e.g. "00001")
+    // Ne PAS réserver invoice_number ici — réservé uniquement à l'export de facturation.
+    // Générer request_ref (référence prestation) si manquant.
     if (!updated.request_ref){
       try{
         // Prefer existing pure numeric references (5 digits). If none, fall back to old REQ-YYYY-xxxxx pattern to continue sequence.

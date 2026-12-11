@@ -1,10 +1,17 @@
 const { getPool } = require('../../../services/db')
-const { sendStatusChangeEmail } = require('../../../services/emailService')
+const { sendStatusChangeEmail, buildStatusEmailAmountFieldsAsync } = require('../../../services/emailService')
+const { requireAuth, hasAdminRole } = require('../../../services/apiAuth')
+
+const USER_EDITABLE_STATUSES = new Set([
+  'À saisir',
+  "En attente d'approbation",
+  "En attente d'envoie",
+])
 
 export const config = {
   api: {
     bodyParser: {
-      sizeLimit: '10mb',
+      sizeLimit: '25mb',
     },
   },
 }
@@ -72,6 +79,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      const authUser = requireAuth(req, res)
+      if (!authUser) return
+      const isAdmin = hasAdminRole(authUser.roles)
+
       // Log incoming payload for debugging eBrigade saves (temporary)
       try{
         console.log('[admin/prestations] POST payload keys:', Object.keys(req.body || {}))
@@ -119,6 +130,10 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'user_email required' })
       }
 
+      if (!isAdmin && String(authUser.email || '').toLowerCase() !== String(userEmail).toLowerCase()) {
+        return res.status(403).json({ error: 'forbidden', message: 'Email utilisateur invalide pour cette session.' })
+      }
+
       // Pharmacien entries bypass approval workflow — force Validé regardless of submitted status
       const effectiveStatus = (pay_type || '').toLowerCase().includes('pharmacien') ? 'Validé' : status
 
@@ -148,7 +163,7 @@ export default async function handler(req, res) {
             const prestStr = prestDateDeadline.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
             return res.status(403).json({
               error: `Délai dépassé`,
-              detail: `Le délai pour encoder les heures de la prestation du ${prestStr} était le ${deadlineStr} (48h après la prestation).\n\nVeuillez contacter un administrateur pour débloquer cette saisie.`,
+              detail: `Le délai pour encoder les heures de la prestation du ${prestStr} était le ${deadlineStr} (48h après la prestation).\n\nLa saisie en ligne n’est plus possible. Contactez le support pour un encodage manuel, en indiquant vos heures réelles de prestation ou de sortie.`,
               code: 'DEADLINE_EXCEEDED'
             })
           }
@@ -166,6 +181,9 @@ export default async function handler(req, res) {
       }
 
       const userId = users[0].id
+      if (!isAdmin && String(userId) !== String(authUser.id)) {
+        return res.status(403).json({ error: 'forbidden', message: 'Compte utilisateur invalide pour cette session.' })
+      }
 
       // Ensure sortie rate columns exist
       try {
@@ -322,30 +340,6 @@ export default async function handler(req, res) {
         }
       }
 
-      // Duplicate guard: reject if a prestation already exists for same user+date+activity
-      if (ebrigade_activity_code || resolvedAnalyticId) {
-        try {
-          let dupResult
-          if (ebrigade_activity_code) {
-            dupResult = await pool.query(
-              `SELECT id FROM prestations WHERE user_id = $1 AND date = $2 AND ebrigade_activity_code = $3 AND status != 'Envoyé à la facturation' LIMIT 1`,
-              [userId, date || null, ebrigade_activity_code]
-            )
-          } else {
-            dupResult = await pool.query(
-              `SELECT id FROM prestations WHERE user_id = $1 AND date = $2 AND analytic_id = $3 AND status != 'Envoyé à la facturation' LIMIT 1`,
-              [userId, date || null, resolvedAnalyticId]
-            )
-          }
-          if (dupResult.rows && dupResult.rows.length > 0) {
-            return res.status(409).json({ error: 'Une prestation existe déjà pour cette date et cette activité', existing_id: dupResult.rows[0].id })
-          }
-        } catch (dupErr) {
-          console.warn('[prestations POST] duplicate check error:', dupErr.message)
-          // Continue on error — do not block the save
-        }
-      }
-
       // Compute expense total from expenses_json if provided
       let finalExpenseAmount = expense_amount || null
       let finalExpenseComment = expense_comment || null
@@ -362,6 +356,121 @@ export default async function handler(req, res) {
             finalExpensesJson = JSON.stringify(valid)
           }
         } catch(e) { console.warn('[prestations POST] invalid expenses_json:', e.message) }
+      }
+
+      // Duplicate guard: reject if a prestation already exists for same user+date+activity
+      // (any status except Annulé — including Envoyé/Facturé/Payé)
+      if (ebrigade_activity_code || resolvedAnalyticId) {
+        try {
+          let dupResult
+          if (ebrigade_activity_code) {
+            dupResult = await pool.query(
+              `SELECT id, status, ebrigade_start_time FROM prestations WHERE user_id = $1 AND date = $2 AND ebrigade_activity_code = $3 AND COALESCE(status, '') != 'Annulé'`,
+              [userId, date || null, ebrigade_activity_code]
+            )
+            const wanted = String(ebrigade_start_time || '').slice(0, 5)
+            const candidates = dupResult.rows || []
+            const sameSlot = candidates.find((row) => {
+              const saved = String(row.ebrigade_start_time || '').slice(0, 5)
+              if (wanted && saved) return saved === wanted
+              return !wanted && !saved
+            })
+            const legacySingle = !sameSlot && wanted && candidates.length === 1 && !String(candidates[0].ebrigade_start_time || '').trim()
+              ? candidates[0]
+              : null
+            dupResult = { rows: sameSlot ? [sameSlot] : (legacySingle ? [legacySingle] : []) }
+          } else {
+            dupResult = await pool.query(
+              `SELECT id FROM prestations WHERE user_id = $1 AND date = $2 AND analytic_id = $3 AND COALESCE(status, '') != 'Annulé' LIMIT 1`,
+              [userId, date || null, resolvedAnalyticId]
+            )
+          }
+          if (dupResult.rows && dupResult.rows.length > 0) {
+            const existingId = dupResult.rows[0].id
+            const existingStatusRes = await pool.query('SELECT status FROM prestations WHERE id = $1', [existingId])
+            const existingStatus = existingStatusRes.rows?.[0]?.status
+            if (USER_EDITABLE_STATUSES.has(existingStatus)) {
+              await pool.query(
+                `UPDATE prestations SET
+                  analytic_id = COALESCE($1, analytic_id),
+                  date = COALESCE($2, date),
+                  pay_type = COALESCE($3, pay_type),
+                  hours_actual = $4,
+                  garde_hours = $5,
+                  sortie_hours = $6,
+                  overtime_hours = $7,
+                  remuneration_infi = $8,
+                  remuneration_med = $9,
+                  remuneration_sortie_infi = $10,
+                  remuneration_sortie_med = $11,
+                  comments = $12,
+                  expense_amount = $13,
+                  expense_comment = $14,
+                  proof_image = $15,
+                  expenses_json = $16,
+                  status = COALESCE($17, status),
+                  travel_allowance = COALESCE($18, travel_allowance),
+                  ebrigade_id = COALESCE($19, ebrigade_id),
+                  ebrigade_personnel_id = COALESCE($20, ebrigade_personnel_id),
+                  ebrigade_personnel_name = COALESCE($21, ebrigade_personnel_name),
+                  ebrigade_activity_code = COALESCE($22, ebrigade_activity_code),
+                  ebrigade_activity_name = COALESCE($23, ebrigade_activity_name),
+                  ebrigade_activity_type = COALESCE($24, ebrigade_activity_type),
+                  ebrigade_duration_hours = COALESCE($25, ebrigade_duration_hours),
+                  ebrigade_start_time = COALESCE($26, ebrigade_start_time),
+                  ebrigade_end_time = COALESCE($27, ebrigade_end_time),
+                  updated_at = NOW()
+                WHERE id = $28`,
+                [
+                  resolvedAnalyticId,
+                  date || null,
+                  pay_type || null,
+                  hours_actual || null,
+                  garde_hours || null,
+                  sortie_hours || null,
+                  overtime_hours || null,
+                  calculatedRemuneInfi,
+                  calculatedRemuneMed,
+                  calculatedRemuneSortieInfi,
+                  calculatedRemuneSortieMed,
+                  comments || null,
+                  finalExpenseAmount,
+                  finalExpenseComment,
+                  finalProofImage,
+                  finalExpensesJson,
+                  effectiveStatus || existingStatus,
+                  travel_allowance || null,
+                  ebrigade_id || null,
+                  ebrigade_personnel_id || null,
+                  ebrigade_personnel_name || null,
+                  ebrigade_activity_code || null,
+                  ebrigade_activity_name || analytic_name || null,
+                  ebrigade_activity_type || null,
+                  ebrigade_duration_hours || null,
+                  ebrigade_start_time || null,
+                  ebrigade_end_time || null,
+                  existingId,
+                ]
+              )
+              const qExisting = await pool.query(
+                `SELECT p.*, u.email AS user_email, u.first_name AS user_firstname, u.last_name AS user_lastname, an.name AS analytic_name, an.code AS analytic_code
+                 FROM prestations p
+                 LEFT JOIN users u ON p.user_id = u.id
+                 LEFT JOIN analytics an ON p.analytic_id = an.id
+                 WHERE p.id = $1`,
+                [existingId]
+              )
+              const existingRow = qExisting.rows?.[0]
+              if (existingRow) {
+                return res.status(200).json(existingRow)
+              }
+            }
+            return res.status(409).json({ error: 'Une prestation existe déjà pour cette date et cette activité', existing_id: existingId })
+          }
+        } catch (dupErr) {
+          console.warn('[prestations POST] duplicate check error:', dupErr.message)
+          // Continue on error — do not block the save
+        }
       }
 
       // Insert new prestation with eBrigade data
@@ -528,7 +637,7 @@ export default async function handler(req, res) {
       
       // Fetch the complete prestation data WITH user and analytics JOIN
       const q2 = await pool.query(
-        `SELECT p.*, u.email AS user_email, u.first_name AS user_firstname, u.last_name AS user_lastname, an.name AS analytic_name, an.code AS analytic_code,
+        `SELECT p.*, u.email AS user_email, u.role AS user_role, u.first_name AS user_firstname, u.last_name AS user_lastname, an.name AS analytic_name, an.code AS analytic_code,
          p.validated_at, p.validated_by_id, p.validated_by_email,
          vuser.email AS validated_by_user_email, vuser.first_name AS validated_by_first_name, vuser.last_name AS validated_by_last_name
          FROM prestations p
@@ -555,17 +664,20 @@ export default async function handler(req, res) {
             }
           } catch(e) { /* ignore */ }
         }
-        sendStatusChangeEmail({
-          userEmail: completeUpdate.user_email,
-          firstName: completeUpdate.user_firstname || '',
-          status: req.body.status,
-          date: completeUpdate.date,
-          analyticName: completeUpdate.analytic_name || completeUpdate.ebrigade_activity_name || '',
-          payType: completeUpdate.pay_type || '',
-          invoiceNumber: completeUpdate.invoice_number || null,
-          refusalReason: req.body.refusalReason || null,
-          pdfPath: pdfFilePath,
-        }).catch(e => console.warn('[prestations PATCH] status email failed:', e.message))
+        buildStatusEmailAmountFieldsAsync(pool, completeUpdate)
+          .then((amountFields) => sendStatusChangeEmail({
+            userEmail: completeUpdate.user_email,
+            firstName: completeUpdate.user_firstname || '',
+            status: req.body.status,
+            date: completeUpdate.date,
+            analyticName: completeUpdate.analytic_name || completeUpdate.ebrigade_activity_name || '',
+            payType: completeUpdate.pay_type || '',
+            invoiceNumber: completeUpdate.invoice_number || null,
+            refusalReason: req.body.refusalReason || null,
+            pdfPath: pdfFilePath,
+            ...amountFields,
+          }))
+          .catch(e => console.warn('[prestations PATCH] status email failed:', e.message))
       }
 
       return res.status(200).json(completeUpdate)

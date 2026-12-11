@@ -9,6 +9,12 @@ export default function LoginForm() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(false)
+  const timeoutMsg = router.query?.timeout === '1'
+    ? 'Votre session a expiré après 1 heure d\'inactivité. Veuillez vous reconnecter.'
+    : null
+  const revokedMsg = router.query?.revoked === '1'
+    ? 'Votre session a expiré. Veuillez vous reconnecter.'
+    : null
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -21,10 +27,11 @@ export default function LoginForm() {
       console.log('[LoginForm] Authentifié', data)
       // store token if provided
       if (data.token) localStorage.setItem('token', data.token)
+      if (data.sessionEpoch) localStorage.setItem('fenix_session_epoch', String(data.sessionEpoch))
       // store user ID for validation tracking
       if (data.id) localStorage.setItem('userId', data.id)
-      // store email for profile lookup
-      localStorage.setItem('email', email)
+      // store the canonical account email (DB), not the raw typed value
+      localStorage.setItem('email', (data.email || String(email).trim().toLowerCase()))
       // store statistics access flag
       localStorage.setItem('can_view_statistics', data.can_view_statistics ? '1' : '0')
       // store role(s) for client-side guard
@@ -36,9 +43,10 @@ export default function LoginForm() {
         if (!r) return 'user'
         const low = r.toString().toLowerCase().trim()
         if (low.includes('infi') || low.includes('infirm')) return 'INFI'
+        if (low.includes('dispatch')) return 'dispatcheur'
+        if (low.includes('moder') || low.includes('modér')) return 'moderator'
         if (low.includes('med') || low.includes('médec')) return 'MED'
         if (low === 'admin') return 'admin'
-        if (low.includes('moder') || low.includes('modér')) return 'moderator'
         if (low === 'comptabilite' || low.includes('comptab')) return 'comptabilite'
         if (low === 'pharmacien' || low.includes('pharmac')) return 'pharmacien'
         return 'user'
@@ -56,7 +64,7 @@ export default function LoginForm() {
       console.log('[LoginForm] redirecting to role page:', r)
       
       // If user must complete profile (first login), redirect to profile to force password change
-      const mustCompleteRoles = ['INFI', 'MED', 'moderator', 'comptabilite']
+      const mustCompleteRoles = ['INFI', 'MED', 'dispatcheur', 'moderator', 'comptabilite']
       if (data.must_complete_profile && mustCompleteRoles.includes(active)) {
         setTimeout(() => router.push('/profile?must_complete=1'), 200)
         return
@@ -68,6 +76,7 @@ export default function LoginForm() {
         else if (r === 'comptabilite') router.push('/comptabilite')
         else if (r === 'moderator') router.push('/moderator')
         else if (r === 'pharmacien') router.push('/pharmacien')
+        else if (r === 'dispatcheur') router.push('/dispatcheur')
         else router.push('/dashboard')
       }, 200)
     } catch (err) {
@@ -80,6 +89,8 @@ export default function LoginForm() {
 
   return (
     <form className="login-form" onSubmit={handleSubmit} noValidate>
+      {revokedMsg && <div className="form-error" role="alert" style={{ background: '#fef3c7', color: '#92400e' }}>{revokedMsg}</div>}
+      {timeoutMsg && <div className="form-error" role="alert" style={{ background: '#fef3c7', color: '#92400e' }}>{timeoutMsg}</div>}
       {error && <div className="form-error" role="alert">{error}</div>}
       <label className="field">
         <span className="label-text">Adresse email</span>

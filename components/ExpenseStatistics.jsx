@@ -100,12 +100,12 @@ export default function ExpenseStatistics() {
   }, [])
 
   const fmt = (n) => (typeof n === 'number' ? n : 0).toFixed(2) + ' €'
-  const selectStyle = { padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background: '#fff' }
+  const selectStyle = { padding: '8px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background:'var(--card)' }
   const labelStyle = { display: 'flex', flexDirection: 'column' }
   const labelTextStyle = { fontSize: 12, fontWeight: 600, color: '#6b7280', marginBottom: 6 }
 
   const statusColors = {
-    'À saisir': { background: '#f3f4f6', color: '#374151' },
+    'À saisir': { background:'var(--row-alt)', color:'var(--text-secondary)' },
     "En attente d'approbation": { background: '#fef3c7', color: '#92400e' },
     "En attente d'envoie": { background: '#dbeafe', color: '#1d4ed8' },
     'Envoyé à la facturation': { background: '#d1fae5', color: '#065f46' },
@@ -116,8 +116,8 @@ export default function ExpenseStatistics() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
       {/* FILTERS */}
-      <div style={{ padding: 16, background: '#f9fafb', borderRadius: 12, border: '1px solid #e5e7eb' }}>
-        <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#1f2937' }}>Filtres</h3>
+      <div style={{ padding: 16, background:'var(--row-alt)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+        <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color:'var(--text)' }}>Filtres</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
           <label style={labelStyle}>
             <span style={labelTextStyle}>De (mois)</span>
@@ -162,7 +162,7 @@ export default function ExpenseStatistics() {
                 const q = userSearch.toLowerCase()
                 const filtered = users.filter(u => !q || (u.first_name + ' ' + u.last_name).toLowerCase().includes(q))
                 return filtered.length > 0 ? (
-                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100, background: '#fff', border: '1px solid #d1d5db', borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.1)', maxHeight: 200, overflowY: 'auto' }}>
+                  <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 100, background:'var(--card)', border: '1px solid #d1d5db', borderRadius: 6, boxShadow: '0 4px 12px rgba(0,0,0,0.1)', maxHeight: 200, overflowY: 'auto' }}>
                     <div onMouseDown={() => { setFilters({ ...filters, userId: '' }); setUserSearch(''); setUserDropdownOpen(false) }} style={{ padding: '8px 12px', fontSize: 13, cursor: 'pointer', color: '#6b7280', borderBottom: '1px solid #f3f4f6' }}>Tous</div>
                     {filtered.map(u => (
                       <div key={u.id} onMouseDown={() => { setFilters({ ...filters, userId: u.id }); setUserSearch(u.first_name + ' ' + u.last_name); setUserDropdownOpen(false) }}
@@ -209,21 +209,21 @@ export default function ExpenseStatistics() {
           ) : (
             <>
               {/* PAR PRESTATAIRE */}
-              <div style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
-                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#1f2937' }}>Par prestataire</h3>
+              <div style={{ padding: 20, background: 'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color:'var(--text)' }}>Par prestataire</h3>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
-                    <tr style={{ background: '#fffbeb', borderBottom: '2px solid #fde68a' }}>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Nom</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Rôle</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color: '#1f2937' }}>Nb frais</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color: '#1f2937' }}>Total frais</th>
+                    <tr style={{ background:'var(--thead-bg)', borderBottom: '2px solid #fde68a' }}>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Nom</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Rôle</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color:'var(--text)' }}>Nb frais</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color:'var(--text)' }}>Total frais</th>
                     </tr>
                   </thead>
                   <tbody>
                     {stats.byUser.map((u, i) => (
-                      <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#fffbeb', borderBottom: '1px solid #fde68a' }}>
-                        <td style={{ padding: '10px 12px', color: '#1f2937', fontWeight: 500 }}>{u.name}</td>
+                      <tr key={i} style={{ background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)', borderBottom: '1px solid #fde68a' }}>
+                        <td style={{ padding: '10px 12px', color:'var(--text)', fontWeight: 500 }}>{u.name}</td>
                         <td style={{ padding: '10px 12px' }}>
                           <span style={{ display: 'inline-block', padding: '3px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700, background: u.role === 'INFI' ? '#dbeafe' : u.role === 'MED' ? '#fed7aa' : '#f3f4f6', color: u.role === 'INFI' ? '#1d4ed8' : u.role === 'MED' ? '#92400e' : '#374151' }}>
                             {u.role || '??'}
@@ -238,20 +238,20 @@ export default function ExpenseStatistics() {
               </div>
 
               {/* PAR ANALYTIQUE */}
-              <div style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
-                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#1f2937' }}>Par analytique</h3>
+              <div style={{ padding: 20, background: 'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color:'var(--text)' }}>Par analytique</h3>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
-                    <tr style={{ background: '#fffbeb', borderBottom: '2px solid #fde68a' }}>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Analytique</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color: '#1f2937' }}>Nb frais</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color: '#1f2937' }}>Total</th>
+                    <tr style={{ background:'var(--thead-bg)', borderBottom: '2px solid #fde68a' }}>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Analytique</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color:'var(--text)' }}>Nb frais</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color:'var(--text)' }}>Total</th>
                     </tr>
                   </thead>
                   <tbody>
                     {stats.byAnalytic.map((a, i) => (
-                      <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#fffbeb', borderBottom: '1px solid #fde68a' }}>
-                        <td style={{ padding: '10px 12px', color: '#1f2937', fontWeight: 500 }}>
+                      <tr key={i} style={{ background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)', borderBottom: '1px solid #fde68a' }}>
+                        <td style={{ padding: '10px 12px', color:'var(--text)', fontWeight: 500 }}>
                           {a.name}
                           {a.code && <span style={{ marginLeft: 8, fontSize: 11, color: '#9ca3af' }}>{a.code}</span>}
                         </td>
@@ -264,36 +264,36 @@ export default function ExpenseStatistics() {
               </div>
 
               {/* DETAIL */}
-              <div style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
-                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#1f2937' }}>Détail des notes de frais</h3>
+              <div style={{ padding: 20, background: 'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb', overflow: 'auto' }}>
+                <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color:'var(--text)' }}>Détail des notes de frais</h3>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
-                    <tr style={{ background: '#fffbeb', borderBottom: '2px solid #fde68a' }}>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Date</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Prestataire</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Analytique</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color: '#1f2937' }}>Montant</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Raison</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#1f2937' }}>Statut</th>
-                      <th style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 600, color: '#1f2937' }}>Justificatif</th>
+                    <tr style={{ background:'var(--thead-bg)', borderBottom: '2px solid #fde68a' }}>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Date</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Prestataire</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Analytique</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 600, color:'var(--text)' }}>Montant</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Raison</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color:'var(--text)' }}>Statut</th>
+                      <th style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 600, color:'var(--text)' }}>Justificatif</th>
                     </tr>
                   </thead>
                   <tbody>
                     {stats.rows.map((p, i) => {
-                      const sStyle = statusColors[p.status] || { background: '#f3f4f6', color: '#374151' }
+                      const sStyle = statusColors[p.status] || { background:'var(--row-alt)', color:'var(--text-secondary)' }
                       return (
-                        <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#fffbeb', borderBottom: '1px solid #fde68a' }}>
+                        <tr key={i} style={{ background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)', borderBottom: '1px solid #fde68a' }}>
                           <td style={{ padding: '10px 12px', color: '#6b7280', whiteSpace: 'nowrap' }}>
                             {p.date ? new Date(p.date).toLocaleDateString('fr-FR') : '—'}
                           </td>
-                          <td style={{ padding: '10px 12px', color: '#1f2937', fontWeight: 500 }}>
+                          <td style={{ padding: '10px 12px', color:'var(--text)', fontWeight: 500 }}>
                             {[p.user_first_name, p.user_last_name].filter(Boolean).join(' ') || p.user_email || '—'}
                           </td>
                           <td style={{ padding: '10px 12px', color: '#6b7280' }}>{p.analytic_name || '—'}</td>
                           <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700, color: '#d97706' }}>
                             {fmt(parseFloat(p.expense_amount || 0))}
                           </td>
-                          <td style={{ padding: '10px 12px', color: '#374151', maxWidth: 200 }}>
+                          <td style={{ padding: '10px 12px', color:'var(--text-secondary)', maxWidth: 200 }}>
                             {p.expense_comment || <span style={{ color: '#d1d5db' }}>—</span>}
                           </td>
                           <td style={{ padding: '10px 12px' }}>

@@ -34,12 +34,22 @@ export function useLocalStorage(key, defaultValue = null) {
       }
     }
 
+    function resyncFromStorage() {
+      const stored = localStorage.getItem(key)
+      setValue(stored !== null ? stored : defaultValue)
+    }
+
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', handleStorageChange)
       window.addEventListener('localStorageChanged', handleCustomChange)
+      window.addEventListener('fenix-session-cleared', resyncFromStorage)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') resyncFromStorage()
+      })
       return () => {
         window.removeEventListener('storage', handleStorageChange)
         window.removeEventListener('localStorageChanged', handleCustomChange)
+        window.removeEventListener('fenix-session-cleared', resyncFromStorage)
       }
     }
   }, [key, defaultValue])

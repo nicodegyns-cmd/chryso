@@ -1,4 +1,25 @@
 import React, { useEffect, useState, useMemo } from 'react'
+import { openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
+import { normalizeGardeSortieBreakdown } from '../lib/gardeHours'
+
+/** Pages visibles : 1 … courant±2 … dernière (évite 100+ boutons). */
+function buildPaginationPages(current, total, siblingCount = 2) {
+  if (total <= 1) return [1]
+  if (total <= siblingCount * 2 + 5) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+  const pages = new Set([1, total])
+  for (let p = current - siblingCount; p <= current + siblingCount; p++) {
+    if (p >= 1 && p <= total) pages.add(p)
+  }
+  const sorted = [...pages].sort((a, b) => a - b)
+  const out = []
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…')
+    out.push(sorted[i])
+  }
+  return out
+}
 
 function parseTimeToMinutes(value) {
   if (!value) return null
@@ -37,36 +58,13 @@ function inferDurationHours(prestation) {
 }
 
 function normalizeBreakdown(prestation) {
-  const duration = inferDurationHours(prestation)
-  const garde = Number(prestation?.garde_hours || 0)
-  const sortie = Number(prestation?.sortie_hours || 0)
-  const overtime = Number(prestation?.overtime_hours || 0)
-  const actual = Number(prestation?.hours_actual || 0)
-
-  if (duration > 0 && garde === 0 && sortie > duration) {
-    return {
-      garde_hours: 0,
-      sortie_hours: duration,
-      overtime_hours: Math.round((sortie - duration) * 100) / 100,
-      hours_actual: actual,
-    }
-  }
-
-  if (duration > 0 && garde === 0 && sortie === 0 && actual > duration) {
-    return {
-      garde_hours: 0,
-      sortie_hours: 0,
-      overtime_hours: Math.round((actual - duration) * 100) / 100,
-      hours_actual: duration,
-    }
-  }
-
-  return {
-    garde_hours: garde,
-    sortie_hours: sortie,
-    overtime_hours: overtime,
-    hours_actual: actual,
-  }
+  return normalizeGardeSortieBreakdown({
+    durationHours: inferDurationHours(prestation),
+    garde_hours: prestation?.garde_hours,
+    sortie_hours: prestation?.sortie_hours,
+    overtime_hours: prestation?.overtime_hours,
+    hours_actual: prestation?.hours_actual,
+  })
 }
 
 export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds = null }){
@@ -77,6 +75,18 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
     const month = String(d.getMonth() + 1).padStart(2, '0')
     const day = String(d.getDate()).padStart(2, '0')
     return `${year}-${month}-${day}`
+  }
+  const formatDateTime = (dateStr) => {
+    if (!dateStr) return '-'
+    const d = new Date(dateStr)
+    if (Number.isNaN(d.getTime())) return '-'
+    return d.toLocaleString('fr-FR', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
   }
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(false)
@@ -338,246 +348,334 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
     }
   }, [filtered])
 
+  function amountLabel(it) {
+    const rc = (it.role_codes || '').toUpperCase()
+    const isInfi = rc.includes('INFI')
+    const isMed = rc.includes('MED') && !isInfi
+    const amt = isMed ? it.remuneration_med : it.remuneration_infi
+    const travelAmt = Number(it.travel_allowance || 0)
+    if (estimatedAmounts[it.id]) return `${estimatedAmounts[it.id]} \u20ac`
+    if (amt != null && amt > 0) return `${Math.round((Number(amt) + travelAmt + Number.EPSILON) * 100) / 100}\u20ac`
+    return '-'
+  }
+
+  function userLabel(it) {
+    return it.user_firstname && it.user_lastname
+      ? `${it.user_firstname} ${it.user_lastname}`
+      : (it.user_email || '-')
+  }
+
+  function analyticLabel(it) {
+    return it.analytic_name || it.ebrigade_activity_name || it.ebrigade_activity_type || it.analytic_code || null
+  }
+
+  function statusBadge(it) {
+    return (
+      <span style={{
+        padding:'4px 10px',
+        borderRadius:6,
+        fontSize:12,
+        fontWeight:600,
+        display:'inline-block',
+        background: it.status === "En attente d'envoie" ? '#fef3c7' :
+                    it.status === "Envoyé à la facturation" ? '#dcfce7' :
+                    it.status === "Facturé" ? '#bbf7d0' :
+                    it.status === "Annulé" ? '#fee2e2' :
+                    it.status === "A saisir" ? '#fecaca' : '#e0e7ff',
+        color: it.status === "En attente d'envoie" ? '#92400e' :
+               it.status === "Envoyé à la facturation" ? '#166534' :
+               it.status === "Facturé" ? '#14532d' :
+               it.status === "Annulé" ? '#991b1b' :
+               it.status === "A saisir" ? '#b91c1c' : '#3730a3'
+      }}>
+        {it.status || '-'}
+      </span>
+    )
+  }
+
+  function rowActions(it, { stacked = false } = {}) {
+    const wrapStyle = stacked
+      ? { display:'flex', flexDirection:'column', gap:8, marginTop:10 }
+      : { display:'flex', gap:6, flexWrap:'wrap' }
+    const btnExtra = stacked ? { width:'100%', minHeight:44, justifyContent:'center' } : {}
+    return (
+      <div style={wrapStyle} className={stacked ? 'fenix-mobile-actions' : undefined}>
+        <button disabled={!!savingIds[it.id]} onClick={()=>setViewing(it)} style={{padding:'6px 12px',borderRadius:6,border:'1px solid #d1d5db',background:'#e0e7ff',color:'#3730a3',cursor:'pointer',fontWeight:600,fontSize:13,...btnExtra}}>👁️ Voir</button>
+        {it.pdf_url && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await openAuthenticatedUrl(it.pdf_url, { download: true, filename: 'facture.pdf' })
+              } catch (e) {
+                alert(e.message || 'Impossible d\'ouvrir la facture')
+              }
+            }}
+            style={{padding:'6px 12px',borderRadius:6,border:'1px solid #c7d2fe',background:'#e0e7ff',color:'#3730a3',cursor:'pointer',fontWeight:600,fontSize:13,display:'inline-flex',alignItems:'center',...btnExtra}}
+          >
+            📄 Facture
+          </button>
+        )}
+        {it.status === "Envoyé à la facturation" && (
+          <button
+            disabled={!!savingIds[it.id]}
+            onClick={()=>{ if(confirm('Marquer cette prestation comme Facturé ? Cette action est irréversible.')) updateStatus(it.id, 'Facturé') }}
+            style={{padding:'6px 12px',borderRadius:6,border:'1px solid #6ee7b7',background:'#d1fae5',color:'#065f46',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,...btnExtra}}
+          >✅ Marquer Facturé</button>
+        )}
+        {it.status === "En attente d'approbation" || it.status === "En attente d'envoie" ? (
+          <>
+            <button
+              disabled={!!savingIds[it.id]}
+              onClick={()=>updateStatus(it.id, "Envoyé à la facturation")}
+              style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fcd34d',background: savingIds[it.id] ? '#fde68a' : '#fef3c7',color:'#92400e',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,display:'flex',alignItems:'center',gap:6,minWidth:100,justifyContent:'center',...btnExtra}}
+            >
+              {savingIds[it.id] ? (
+                <>
+                  <span style={{display:'inline-block',width:13,height:13,border:'2px solid #92400e',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 0.7s linear infinite',flexShrink:0}} />
+                  Génération…
+                </>
+              ) : (it.status === "En attente d'envoie" ? '✓ Envoyer à la facturation' : '✓ Valider')}
+            </button>
+            {it.status === "En attente d'approbation" && (
+              <button disabled={!!savingIds[it.id]} onClick={()=>setRefusingId(it.id)} style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fca5a5',background:'#fee2e2',color:'#991b1b',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,opacity: savingIds[it.id] ? 0.5 : 1,...btnExtra}}>✕ Refuser</button>
+            )}
+          </>
+        ) : null}
+        <button
+          disabled={!!savingIds[it.id]}
+          onClick={async () => {
+            if (!confirm('Supprimer cette prestation ? Elle repassera au statut "À saisir" pour l\'utilisateur.')) return
+            setSavingIds(prev => ({...prev, [it.id]: true}))
+            try {
+              const r = await fetch(`/api/admin/prestations/${it.id}`, { method: 'DELETE' })
+              if (r.ok) {
+                setItems(prev => prev.filter(p => p.id !== it.id))
+              } else {
+                alert('Erreur lors de la suppression')
+              }
+            } finally {
+              setSavingIds(prev => {const n={...prev}; delete n[it.id]; return n})
+            }
+          }}
+          style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fca5a5',background:'#fee2e2',color:'#991b1b',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,opacity: savingIds[it.id] ? 0.5 : 1,...btnExtra}}
+        >🗑️ Supprimer</button>
+      </div>
+    )
+  }
+
+  const emptyState = (
+    <div className="cell-muted" style={{marginBottom:10, textAlign:'center', padding:16}}>
+      <div style={{marginBottom:10}}>
+        {statusFilter || dateFrom || dateTo || userFilter
+          ? `Aucune demande pour le filtre actuel.`
+          : 'Aucune demande'}
+      </div>
+      {(statusFilter || dateFrom || dateTo || userFilter) && (
+        <button
+          type="button"
+          className="fenix-btn-ghost"
+          onClick={() => { setDateFrom(''); setDateTo(''); setStatusFilter(''); setUserFilter('') }}
+          style={{borderColor:'var(--accent)',color:'var(--accent)'}}
+        >
+          Voir toutes les demandes
+        </button>
+      )}
+    </div>
+  )
+
   return (
-    <div className="card">
+    <div className="card fenix-table-wrap">
       <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-      <h2 style={{marginTop:0}}>Demandes de prestations</h2>
-      <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:12,flexWrap:'wrap'}}>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>
-          <span style={{fontSize:13,color:'#6b7280',fontWeight:600}}>Du</span>
-          <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} style={{padding:'6px 8px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13}} />
+      <h2 style={{marginTop:0,color:'var(--text)'}}>Demandes de prestations</h2>
+      <div className="fenix-filters" style={{display:'flex',gap:12,alignItems:'center',marginBottom:12,flexWrap:'wrap'}}>
+        <label className="fenix-filter-label" style={{display:'flex',alignItems:'center',gap:6}}>
+          <span style={{fontSize:13,color:'var(--muted)',fontWeight:600}}>Du</span>
+          <input type="date" className="fenix-filter-input" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} />
         </label>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>
-          <span style={{fontSize:13,color:'#6b7280',fontWeight:600}}>Au</span>
-          <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} style={{padding:'6px 8px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13}} />
+        <label className="fenix-filter-label" style={{display:'flex',alignItems:'center',gap:6}}>
+          <span style={{fontSize:13,color:'var(--muted)',fontWeight:600}}>Au</span>
+          <input type="date" className="fenix-filter-input" value={dateTo} onChange={e=>setDateTo(e.target.value)} />
         </label>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>
-          <span style={{fontSize:13,color:'#6b7280',fontWeight:600}}>Utilisateur</span>
-          <input type="text" value={userFilter} onChange={e=>setUserFilter(e.target.value)} placeholder="Nom, prénom ou email..." style={{padding:'6px 8px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13,minWidth:200}} />
+        <label className="fenix-filter-label fenix-filter-grow" style={{display:'flex',alignItems:'center',gap:6}}>
+          <span style={{fontSize:13,color:'var(--muted)',fontWeight:600}}>Utilisateur</span>
+          <input type="text" className="fenix-filter-input" value={userFilter} onChange={e=>setUserFilter(e.target.value)} placeholder="Nom, prénom ou email..." style={{minWidth:200}} />
         </label>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>
-          <span style={{fontSize:13,color:'#6b7280',fontWeight:600}}>Statut</span>
-          <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} style={{padding:'6px 8px',borderRadius:6,border:'1px solid #d1d5db',fontSize:13}}>
+        <label className="fenix-filter-label" style={{display:'flex',alignItems:'center',gap:6}}>
+          <span style={{fontSize:13,color:'var(--muted)',fontWeight:600}}>Statut</span>
+          <select className="fenix-filter-select" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}>
             {statuses.map(s => <option key={s} value={s}>{s || 'Tous'}</option>)}
           </select>
         </label>
         <button
+          type="button"
+          className="fenix-btn-ghost"
           onClick={() => { setDateFrom(''); setDateTo(''); setStatusFilter("En attente d'approbation"); setUserFilter('') }}
-          style={{padding:'6px 12px',borderRadius:6,border:'1px solid #d1d5db',background:'#fff',cursor:'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s'}}
-          onMouseEnter={(e)=>e.currentTarget.style.background='#f3f4f6'}
-          onMouseLeave={(e)=>e.currentTarget.style.background='#fff'}
         >🔄 Réinitialiser</button>
         {eligibleForBulk.length > 0 && (
           <button
+            type="button"
             onClick={() => setBulkConfirmOpen(true)}
-            style={{padding:'6px 14px',borderRadius:6,border:'1px solid #16a34a',background:'#dcfce7',color:'#15803d',cursor:'pointer',fontWeight:700,fontSize:13,transition:'all 0.2s',marginLeft:8}}
-            onMouseEnter={(e)=>e.currentTarget.style.background='#bbf7d0'}
-            onMouseLeave={(e)=>e.currentTarget.style.background='#dcfce7'}
+            style={{padding:'6px 14px',borderRadius:6,border:'1px solid #16a34a',background:'#dcfce7',color:'#15803d',cursor:'pointer',fontWeight:700,fontSize:13,marginLeft:8}}
           >⚡ Valider en masse ({eligibleForBulk.length})</button>
         )}
       </div>
       {loading ? <div className="small-muted">Chargement...</div> : (
-        <table style={{width:'100%',borderCollapse:'collapse',borderRadius:8,overflow:'hidden'}}>
+        <>
+        <div className="fenix-desktop-only">
+        <table className="fenix-table">
           <thead>
-            <tr style={{background:'#f3f4f6',borderBottom:'2px solid #e5e7eb'}}>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>ID</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Utilisateur</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Date</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Type</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Analytique</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Montant</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Statut</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Validé par</th>
-              <th style={{textAlign:'left',padding:12,fontWeight:700,color:'#1f2937',fontSize:14}}>Actions</th>
+            <tr>
+              <th>ID</th>
+              <th>Utilisateur</th>
+              <th>Date prestation</th>
+              <th>Demande le</th>
+              <th>Type</th>
+              <th>Analytique</th>
+              <th>Montant</th>
+              <th>Statut</th>
+              <th>Validé par</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {displayed.length === 0 && (
-              <tr><td colSpan={9} style={{padding:24,textAlign:'center',background:'#f9fafb',borderBottom:'1px solid #e5e7eb'}}>
-                <div style={{color:'#6b7280',marginBottom:10}}>
-                  {statusFilter || dateFrom || dateTo || userFilter
-                    ? `Aucune demande pour le filtre actuel.`
-                    : 'Aucune demande'}
-                </div>
-                {(statusFilter || dateFrom || dateTo || userFilter) && (
-                  <button
-                    onClick={() => { setDateFrom(''); setDateTo(''); setStatusFilter(''); setUserFilter('') }}
-                    style={{padding:'6px 14px',borderRadius:6,border:'1px solid #6366f1',background:'#eef2ff',color:'#4338ca',cursor:'pointer',fontWeight:600,fontSize:13}}
-                  >
-                    Voir toutes les demandes
-                  </button>
-                )}
-              </td></tr>
+              <tr className="row-alt">
+                <td colSpan={10} style={{padding:24,textAlign:'center'}}>
+                  {emptyState}
+                </td>
+              </tr>
             )}
             {displayed.map((it, idx) => (
-              <tr key={it.id} style={{
-                background: savingIds[it.id] ? '#fef9c3' : (idx % 2 === 0 ? '#fff' : '#f9fafb'),
-                borderBottom:'1px solid #e5e7eb',
-                transition:'background-color 0.3s',
-                opacity: savingIds[it.id] ? 0.75 : 1,
-                pointerEvents: savingIds[it.id] ? 'none' : 'auto',
-              }}
-              onMouseEnter={(e)=>{ if (!savingIds[it.id]) e.currentTarget.style.background='#eff6ff' }}
-              onMouseLeave={(e)=>{ if (!savingIds[it.id]) e.currentTarget.style.background=(idx % 2 === 0 ? '#fff' : '#f9fafb') }}
+              <tr
+                key={it.id}
+                className={[
+                  idx % 2 === 1 ? 'row-alt' : '',
+                  savingIds[it.id] ? 'row-saving' : '',
+                ].filter(Boolean).join(' ')}
               >
-                <td style={{padding:12,fontSize:14,color:'#1f2937'}}><strong>#{it.id}</strong></td>
-                <td style={{padding:12,fontSize:14,color:'#1f2937'}}>
-                  <div style={{fontWeight:500}}>{it.user_firstname && it.user_lastname ? `${it.user_firstname} ${it.user_lastname}` : (it.user_email || '-')}</div>
+                <td><strong>#{it.id}</strong></td>
+                <td>
+                  <div style={{fontWeight:500}}>{userLabel(it)}</div>
                 </td>
-                <td style={{padding:12,fontSize:14,color:'#1f2937'}}>{formatDate(it.date)}</td>
-                <td style={{padding:12,fontSize:14,color:'#1f2937'}}>{it.pay_type || '-'}</td>
-                <td style={{padding:12,fontSize:14}}>
-                  {(it.analytic_name || it.ebrigade_activity_name || it.ebrigade_activity_type || it.analytic_code) ? (
+                <td>{formatDate(it.date)}</td>
+                <td className="cell-muted">{formatDateTime(it.created_at)}</td>
+                <td>{it.pay_type || '-'}</td>
+                <td>
+                  {analyticLabel(it) ? (
                     <span style={{display:'inline-block',padding:'3px 8px',borderRadius:4,background:'#ede9fe',color:'#5b21b6',fontWeight:600,fontSize:12}}>
-                      {it.analytic_name || it.ebrigade_activity_name || it.ebrigade_activity_type || it.analytic_code}
+                      {analyticLabel(it)}
                     </span>
-                  ) : <span style={{color:'#d1d5db'}}>-</span>}
+                  ) : <span className="cell-muted">-</span>}
                 </td>
-                <td style={{padding:12,fontSize:14,fontWeight:600,color:'#10b981'}}>
-                  {(() => {
-                    const rc = (it.role_codes || '').toUpperCase()
-                    const isInfi = rc.includes('INFI')
-                    const isMed = rc.includes('MED') && !isInfi
-                    const amt = isMed ? it.remuneration_med : it.remuneration_infi
-                    const travelAmt = Number(it.travel_allowance || 0)
-                    if (estimatedAmounts[it.id]) return `${estimatedAmounts[it.id]} \u20ac`
-                    if (amt != null && amt > 0) return `${Math.round((Number(amt) + travelAmt + Number.EPSILON) * 100) / 100}\u20ac`
-                    return '-'
-                  })()}
-                </td>
-                <td style={{padding:12,fontSize:14}}>
-                  <span style={{
-                    padding:'4px 10px',
-                    borderRadius:6,
-                    fontSize:12,
-                    fontWeight:600,
-                    background: it.status === "En attente d'envoie" ? '#fef3c7' : 
-                                it.status === "Envoyé à la facturation" ? '#dcfce7' :
-                                it.status === "Facturé" ? '#bbf7d0' :
-                                it.status === "Annulé" ? '#fee2e2' :
-                                it.status === "A saisir" ? '#fecaca' : '#e0e7ff',
-                    color: it.status === "En attente d'envoie" ? '#92400e' :
-                           it.status === "Envoyé à la facturation" ? '#166534' :
-                           it.status === "Facturé" ? '#14532d' :
-                           it.status === "Annulé" ? '#991b1b' :
-                           it.status === "A saisir" ? '#b91c1c' : '#3730a3'
-                  }}>
-                    {it.status || '-'}
-                  </span>
-                </td>
-                <td style={{padding:12,fontSize:14,color:'#6b7280'}}>
+                <td style={{fontWeight:600,color:'#10b981'}}>{amountLabel(it)}</td>
+                <td>{statusBadge(it)}</td>
+                <td className="cell-muted">
                   {it.validated_at ? (
                     <div>
-                      <div style={{fontWeight:500,color:'#1f2937'}}>
-                        {it.validated_by_first_name && it.validated_by_last_name 
+                      <div style={{fontWeight:500,color:'var(--text)'}}>
+                        {it.validated_by_first_name && it.validated_by_last_name
                           ? `${it.validated_by_first_name} ${it.validated_by_last_name}`
                           : (it.validated_by_email || '-')}
                       </div>
-                      <div style={{fontSize:12,color:'#9ca3af'}}>
+                      <div style={{fontSize:12,color:'var(--muted)'}}>
                         {new Date(it.validated_at).toLocaleDateString('fr-FR', {year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}
                       </div>
                     </div>
                   ) : (
-                    <span style={{color:'#d1d5db'}}>-</span>
+                    <span className="cell-muted">-</span>
                   )}
                 </td>
-                <td style={{padding:12,fontSize:14}}>
-                  <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
-                    <button disabled={!!savingIds[it.id]} onClick={()=>setViewing(it)} style={{padding:'6px 12px',borderRadius:6,border:'1px solid #d1d5db',background:'#e0e7ff',color:'#3730a3',cursor:'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s'}}>👁️ Voir</button>
-                    {it.pdf_url && <a href={it.pdf_url.replace(/^\/exports\//, '/api/exports/download?file=')} download style={{padding:'6px 12px',borderRadius:6,border:'1px solid #c7d2fe',background:'#e0e7ff',color:'#3730a3',cursor:'pointer',fontWeight:600,fontSize:13,textDecoration:'none',display:'inline-block',transition:'all 0.2s'}}>📄 Facture</a>}
-                    {it.status === "Envoyé à la facturation" && (
-                      <button
-                        disabled={!!savingIds[it.id]}
-                        onClick={()=>{ if(confirm('Marquer cette prestation comme Facturé ? Cette action est irréversible.')) updateStatus(it.id, 'Facturé') }}
-                        style={{padding:'6px 12px',borderRadius:6,border:'1px solid #6ee7b7',background:'#d1fae5',color:'#065f46',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s'}}
-                      >✅ Marquer Facturé</button>
-                    )}
-                    {it.status === "En attente d'approbation" && (
-                      <>
-                        <button
-                          disabled={!!savingIds[it.id]}
-                          onClick={()=>updateStatus(it.id, "Envoyé à la facturation")}
-                          style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fcd34d',background: savingIds[it.id] ? '#fde68a' : '#fef3c7',color:'#92400e',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s',display:'flex',alignItems:'center',gap:6,minWidth:100,justifyContent:'center'}}
-                        >
-                          {savingIds[it.id] ? (
-                            <>
-                              <span style={{display:'inline-block',width:13,height:13,border:'2px solid #92400e',borderTopColor:'transparent',borderRadius:'50%',animation:'spin 0.7s linear infinite',flexShrink:0}} />
-                              Génération…
-                            </>
-                          ) : '✓ Valider'}
-                        </button>
-                        <button disabled={!!savingIds[it.id]} onClick={()=>setRefusingId(it.id)} style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fca5a5',background:'#fee2e2',color:'#991b1b',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s',opacity: savingIds[it.id] ? 0.5 : 1}}>✕ Refuser</button>
-                      </>
-                    )}
-                    <button
-                      disabled={!!savingIds[it.id]}
-                      onClick={async () => {
-                        if (!confirm('Supprimer cette prestation ? Elle repassera au statut "À saisir" pour l\'utilisateur.')) return
-                        setSavingIds(prev => ({...prev, [it.id]: true}))
-                        try {
-                          const r = await fetch(`/api/admin/prestations/${it.id}`, { method: 'DELETE' })
-                          if (r.ok) {
-                            setItems(prev => prev.filter(p => p.id !== it.id))
-                          } else {
-                            alert('Erreur lors de la suppression')
-                          }
-                        } finally {
-                          setSavingIds(prev => {const n={...prev}; delete n[it.id]; return n})
-                        }
-                      }}
-                      style={{padding:'6px 12px',borderRadius:6,border:'1px solid #fca5a5',background:'#fee2e2',color:'#991b1b',cursor: savingIds[it.id] ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s',opacity: savingIds[it.id] ? 0.5 : 1}}
-                    >🗑️ Supprimer</button>
-                  </div>
-                </td>
+                <td>{rowActions(it)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
+
+        <div className="fenix-mobile-only fenix-mobile-list">
+          {displayed.length === 0 ? emptyState : displayed.map((it) => (
+            <article
+              key={it.id}
+              className={`fenix-mobile-card${savingIds[it.id] ? ' row-saving' : ''}`}
+            >
+              <div className="fenix-mobile-card-top">
+                <strong>#{it.id}</strong>
+                {statusBadge(it)}
+              </div>
+              <div className="fenix-mobile-card-title">{userLabel(it)}</div>
+              <div className="fenix-mobile-card-meta">
+                <span>{formatDate(it.date)}</span>
+                <span className="cell-muted">{formatDateTime(it.created_at)}</span>
+              </div>
+              <div className="fenix-mobile-card-meta">
+                <span>{it.pay_type || '-'}</span>
+                {analyticLabel(it) && (
+                  <span style={{display:'inline-block',padding:'2px 8px',borderRadius:4,background:'#ede9fe',color:'#5b21b6',fontWeight:600,fontSize:12}}>
+                    {analyticLabel(it)}
+                  </span>
+                )}
+                <span style={{fontWeight:700,color:'#10b981',marginLeft:'auto'}}>{amountLabel(it)}</span>
+              </div>
+              {rowActions(it, { stacked: true })}
+            </article>
+          ))}
+        </div>
+        </>
       )}
       {/* Pagination */}
       {totalPages > 1 && (
         <div style={{display:'flex',justifyContent:'center',alignItems:'center',gap:6,marginTop:16,flexWrap:'wrap'}}>
           <button
+            type="button"
+            className="fenix-page-btn"
             onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            style={{padding:'6px 12px',borderRadius:6,border:'1px solid #d1d5db',background:currentPage === 1 ? '#f3f4f6' : '#fff',color:currentPage === 1 ? '#9ca3af' : '#1f2937',cursor:currentPage === 1 ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s'}}
+            style={{padding:'6px 12px',minWidth:'auto'}}
           >← Précédent</button>
-          {Array.from({length: totalPages}, (_, i) => i + 1).map(pageNum => (
-            <button
-              key={pageNum}
-              onClick={() => setCurrentPage(pageNum)}
-              style={{padding:'6px 10px',borderRadius:6,border: pageNum === currentPage ? '2px solid #3b82f6' : '1px solid #d1d5db',background: pageNum === currentPage ? '#dbeafe' : '#fff',color: pageNum === currentPage ? '#1e40af' : '#1f2937',cursor:'pointer',fontWeight: pageNum === currentPage ? 700 : 600,fontSize:13,transition:'all 0.2s',minWidth:36,textAlign:'center'}}
-            >{pageNum}</button>
+          {buildPaginationPages(currentPage, totalPages).map((pageNum, idx) => (
+            pageNum === '…' ? (
+              <span key={`ellipsis-${idx}`} style={{padding:'6px 4px',color:'var(--muted)',fontWeight:700,fontSize:13,userSelect:'none'}}>…</span>
+            ) : (
+              <button
+                type="button"
+                key={pageNum}
+                className={`fenix-page-btn${pageNum === currentPage ? ' active' : ''}`}
+                onClick={() => setCurrentPage(pageNum)}
+              >{pageNum}</button>
+            )
           ))}
           <button
+            type="button"
+            className="fenix-page-btn"
             onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
             disabled={currentPage === totalPages}
-            style={{padding:'6px 12px',borderRadius:6,border:'1px solid #d1d5db',background:currentPage === totalPages ? '#f3f4f6' : '#fff',color:currentPage === totalPages ? '#9ca3af' : '#1f2937',cursor:currentPage === totalPages ? 'not-allowed' : 'pointer',fontWeight:600,fontSize:13,transition:'all 0.2s'}}
+            style={{padding:'6px 12px',minWidth:'auto'}}
           >Suivant →</button>
-          <span style={{fontSize:12,color:'#6b7280',marginLeft:8}}>Page {currentPage} sur {totalPages}</span>
+          <span style={{fontSize:12,color:'var(--muted)',marginLeft:8}}>Page {currentPage} sur {totalPages}</span>
         </div>
       )}
       {/* Modal confirmation validation en masse */}
       {bulkConfirmOpen && (
-        <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1100,padding:20}}>
-          <div style={{width:'100%',maxWidth:640,background:'#fff',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0,0,0,0.15)',overflow:'auto',maxHeight:'80vh'}}>
-            <div style={{padding:20,borderBottom:'1px solid #e5e7eb',background:'#f0fdf4'}}>
+        <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background: 'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1100,padding:20}}>
+          <div style={{width:'100%',maxWidth:640,background:'var(--card)',color:'var(--text)',borderRadius:12,boxShadow:'var(--shadow)',overflow:'auto',maxHeight:'80vh'}}>
+            <div style={{padding:20,borderBottom:'1px solid var(--border-strong)',background:'#f0fdf4'}}>
               <h3 style={{margin:0,fontSize:18,fontWeight:700,color:'#15803d'}}>⚡ Validation en masse — {eligibleForBulk.length} prestation(s)</h3>
-              <p style={{margin:'6px 0 0',fontSize:13,color:'#4b5563'}}>Les prestations suivantes correspondent exactement à la durée eBrigade, sans heures de sortie.</p>
+              <p style={{margin:'6px 0 0',fontSize:13,color:'var(--text-secondary)'}}>Les prestations suivantes correspondent exactement à la durée eBrigade, sans heures de sortie.</p>
             </div>
             <div style={{padding:16,overflowY:'auto',maxHeight:'45vh'}}>
               <table style={{width:'100%',borderCollapse:'collapse',fontSize:13}}>
                 <thead>
-                  <tr style={{background:'#f9fafb',borderBottom:'2px solid #e5e7eb'}}>
-                    <th style={{padding:'8px 10px',textAlign:'left',color:'#374151',fontWeight:700}}>ID</th>
-                    <th style={{padding:'8px 10px',textAlign:'left',color:'#374151',fontWeight:700}}>Utilisateur</th>
-                    <th style={{padding:'8px 10px',textAlign:'left',color:'#374151',fontWeight:700}}>Date</th>
-                    <th style={{padding:'8px 10px',textAlign:'left',color:'#374151',fontWeight:700}}>Analytique</th>
+                  <tr style={{background:'var(--row-alt)',borderBottom:'2px solid #e5e7eb'}}>
+                    <th style={{padding:'8px 10px',textAlign:'left',color:'var(--text-secondary)',fontWeight:700}}>ID</th>
+                    <th style={{padding:'8px 10px',textAlign:'left',color:'var(--text-secondary)',fontWeight:700}}>Utilisateur</th>
+                    <th style={{padding:'8px 10px',textAlign:'left',color:'var(--text-secondary)',fontWeight:700}}>Date</th>
+                    <th style={{padding:'8px 10px',textAlign:'left',color:'var(--text-secondary)',fontWeight:700}}>Analytique</th>
                   </tr>
                 </thead>
                 <tbody>
                   {eligibleForBulk.map((p, i) => (
-                    <tr key={p.id} style={{borderBottom:'1px solid #f3f4f6',background: i % 2 === 0 ? '#fff' : '#f9fafb'}}>
+                    <tr key={p.id} style={{borderBottom:'1px solid #f3f4f6',background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)'}}>
                       <td style={{padding:'8px 10px',fontWeight:600}}>#{p.id}</td>
                       <td style={{padding:'8px 10px'}}>{p.user_firstname && p.user_lastname ? `${p.user_firstname} ${p.user_lastname}` : (p.user_email || '-')}</td>
                       <td style={{padding:'8px 10px'}}>{formatDate(p.date)}</td>
@@ -587,11 +685,11 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
                 </tbody>
               </table>
             </div>
-            <div style={{padding:16,borderTop:'1px solid #e5e7eb',display:'flex',gap:10,justifyContent:'flex-end',background:'#f9fafb'}}>
+            <div style={{padding:16,borderTop:'1px solid #e5e7eb',display:'flex',gap:10,justifyContent:'flex-end',background:'var(--row-alt)'}}>
               <button
                 onClick={() => setBulkConfirmOpen(false)}
                 disabled={bulkValidating}
-                style={{padding:'8px 18px',borderRadius:6,border:'1px solid #d1d5db',background:'#fff',color:'#374151',cursor:'pointer',fontWeight:600,fontSize:14}}
+                style={{padding:'8px 18px',borderRadius:6,border:'1px solid #d1d5db',background:'var(--card)',color:'var(--text-secondary)',cursor:'pointer',fontWeight:600,fontSize:14}}
               >Annuler</button>
               <button
                 onClick={bulkValidate}
@@ -608,38 +706,42 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
       )}
       {viewing && (
         <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
-          <div style={{width:'100%',maxWidth:800,background:'#fff',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',overflow:'auto',maxHeight:'90vh'}}>
+          <div style={{width:'100%',maxWidth:800,background:'var(--card)',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',overflow:'auto',maxHeight:'90vh'}}>
             <div style={{padding:24,borderBottom:'1px solid #e5e7eb'}}>
-              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'#1f2937'}}>
+              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'var(--text)'}}>
                 📋 {viewing.ebrigade_activity_name || viewing.analytic_name ? `${viewing.ebrigade_activity_name || viewing.analytic_name} - ` : ''}Détails demande #{viewing.id}
               </h3>
             </div>
 
             <div style={{padding:24}}>
               {/* User & Document Info */}
-              <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb',marginBottom:16}}>
+              <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)',marginBottom:16}}>
                 <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                   <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>UTILISATEUR</div>
-                    <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{viewing.user_firstname && viewing.user_lastname ? `${viewing.user_firstname} ${viewing.user_lastname}` : (viewing.user_email || '-')}</div>
+                    <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{viewing.user_firstname && viewing.user_lastname ? `${viewing.user_firstname} ${viewing.user_lastname}` : (viewing.user_email || '-')}</div>
                   </div>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>DATE</div>
-                      <div style={{fontSize:15,color:'#1f2937'}}>{formatDate(viewing.date)}</div>
+                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>DATE PRESTATION</div>
+                      <div style={{fontSize:15,color:'var(--text)'}}>{formatDate(viewing.date)}</div>
                     </div>
                   <div>
+                    <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>DEMANDE LE</div>
+                    <div style={{fontSize:15,color:'var(--text)'}}>{formatDateTime(viewing.created_at)}</div>
+                  </div>
+                  <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>TYPE</div>
-                    <div style={{fontSize:15,color:'#1f2937'}}>{viewing.pay_type || '-'}</div>
+                    <div style={{fontSize:15,color:'var(--text)'}}>{viewing.pay_type || '-'}</div>
                   </div>
                   <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>ANALYTIQUE</div>
-                    <div style={{fontSize:15,color:'#1f2937'}}>
+                    <div style={{fontSize:15,color:'var(--text)'}}>
                       {viewing.ebrigade_activity_name || viewing.ebrigade_activity_type || viewing.analytic_name || viewing.analytic_code || '-'}
                     </div>
                   </div>
                   <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>ID EBRIGADE</div>
-                    <div style={{fontSize:15,color:'#1f2937'}}>{viewing.ebrigade_activity_code || '-'}</div>
+                    <div style={{fontSize:15,color:'var(--text)'}}>{viewing.ebrigade_activity_code || '-'}</div>
                   </div>
                   <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>STATUT</div>
@@ -649,25 +751,25 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
               </div>
 
               {/* Section Heures */}
-              <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb',marginBottom:16}}>
-                <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#1f2937'}}>📊 Heures de travail</div>
+              <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)',marginBottom:16}}>
+                <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'var(--text)'}}>📊 Heures de travail</div>
                 <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                   {viewing.hours_actual !== null && viewing.hours_actual !== undefined && (
                     <div>
                       <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES RÉELLES</div>
-                      <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{normalizeBreakdown(viewing).hours_actual}</div>
+                      <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{normalizeBreakdown(viewing).hours_actual}</div>
                     </div>
                   )}
                   {viewing.pay_type !== 'APS' && viewing.garde_hours !== null && viewing.garde_hours !== undefined && (
                     <div>
                       <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES GARDE</div>
-                      <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{normalizeBreakdown(viewing).garde_hours}</div>
+                      <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{normalizeBreakdown(viewing).garde_hours}</div>
                     </div>
                   )}
                   {viewing.sortie_hours !== null && viewing.sortie_hours !== undefined && (
                     <div>
                       <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES SORTIE</div>
-                      <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{normalizeBreakdown(viewing).sortie_hours}</div>
+                      <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{normalizeBreakdown(viewing).sortie_hours}</div>
                     </div>
                   )}
                   {normalizeBreakdown(viewing).overtime_hours > 0 && (
@@ -700,7 +802,7 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
                 const showInfiDetail = !hasRole || !isMed
                 const showMedDetail = !hasRole || !isInfi
                 return (
-                <div style={{padding:12,border:'1px solid #d97706',borderRadius:8,background:'#fffbeb',marginBottom:16}}>
+                <div style={{padding:12,border:'1px solid #d97706',borderRadius:8,background:'var(--thead-bg)',marginBottom:16}}>
                   <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#92400e'}}>📍 Tarifs de l'activité locale</div>
                   <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:12}}>
                     {!isMed && d.garde_infi != null && (
@@ -731,7 +833,7 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
 
                   {/* Detailed calculation breakdown - only for user's role */}
                   {(normalizedViewing.garde_hours || normalizedViewing.sortie_hours || normalizedViewing.hours_actual || viewing.expense_amount) && d && (
-                    <div style={{fontSize:11,color:'#92400e',padding:10,background:'#fff',borderRadius:6,border:'1px solid #fcd34d',fontFamily:'monospace',lineHeight:'1.6'}}>
+                    <div style={{fontSize:11,color:'#92400e',padding:10,background:'var(--card)',borderRadius:6,border:'1px solid #fcd34d',fontFamily:'monospace',lineHeight:'1.6'}}>
                       <div style={{fontWeight:700,marginBottom:8,color:'#b45309'}}>Calcul détaillé:</div>
                       {showInfiDetail && d.garde_infi != null && (
                         <div>
@@ -831,9 +933,9 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
 
               {/* Section Commentaires */}
               {viewing.comments && (
-                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb',marginBottom:16}}>
-                  <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'#1f2937'}}>💬 Commentaires</div>
-                  <div style={{whiteSpace:'pre-wrap',fontSize:14,color:'#374151',lineHeight:'1.5'}}>{viewing.comments}</div>
+                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)',marginBottom:16}}>
+                  <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'var(--text)'}}>💬 Commentaires</div>
+                  <div style={{whiteSpace:'pre-wrap',fontSize:14,color:'var(--text-secondary)',lineHeight:'1.5'}}>{viewing.comments}</div>
                 </div>
               )}
 
@@ -869,7 +971,7 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
                       </div>
                     )}
                     {regularExp.length > 0 && (
-                  <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'#fffbeb',marginBottom:16}}>
+                  <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'var(--thead-bg)',marginBottom:16}}>
                     <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#92400e'}}>🧾 Notes de frais</div>
                     {regularExp.map((exp, idx) => (
                       <div key={idx} style={{marginBottom:10,paddingBottom:10,borderBottom:idx<regularExp.length-1?'1px dashed #fcd34d':'none'}}>
@@ -910,7 +1012,7 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
             </div>
 
             <div style={{padding:24,borderTop:'1px solid #e5e7eb',display:'flex',justifyContent:'flex-end',gap:8}}>
-              <button onClick={()=>setViewing(null)} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #d1d5db',background:'#fff',color:'#1f2937',cursor:'pointer',fontWeight:600,fontSize:14}}>Fermer</button>
+              <button onClick={()=>setViewing(null)} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #d1d5db',background:'var(--card)',color:'var(--text)',cursor:'pointer',fontWeight:600,fontSize:14}}>Fermer</button>
             </div>
           </div>
         </div>
@@ -919,14 +1021,14 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
       {/* Refusal Modal */}
       {refusingId && (
         <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1001,padding:20}}>
-          <div style={{width:'100%',maxWidth:500,background:'#fff',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',overflow:'auto'}}>
+          <div style={{width:'100%',maxWidth:500,background:'var(--card)',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',overflow:'auto'}}>
             <div style={{padding:24,borderBottom:'1px solid #e5e7eb'}}>
-              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'#1f2937'}}>⚠️ Refuser cette demande</h3>
+              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'var(--text)'}}>⚠️ Refuser cette demande</h3>
             </div>
 
             <div style={{padding:24}}>
               <label style={{display:'flex',flexDirection:'column',gap:8}}>
-                <div style={{fontSize:14,fontWeight:600,color:'#1f2937'}}>Raison du refus</div>
+                <div style={{fontSize:14,fontWeight:600,color:'var(--text)'}}>Raison du refus</div>
                 <textarea
                   value={refusalReason}
                   onChange={e=>setRefusalReason(e.target.value)}
@@ -937,7 +1039,7 @@ export default function AdminPrestationsSummary({ limit = 8, filterAnalyticIds =
             </div>
 
             <div style={{padding:24,borderTop:'1px solid #e5e7eb',display:'flex',justifyContent:'flex-end',gap:8}}>
-              <button onClick={()=>{ setRefusingId(null); setRefusalReason('') }} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #d1d5db',background:'#fff',color:'#1f2937',cursor:'pointer',fontWeight:600,fontSize:14}}>Annuler</button>
+              <button onClick={()=>{ setRefusingId(null); setRefusalReason('') }} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #d1d5db',background:'var(--card)',color:'var(--text)',cursor:'pointer',fontWeight:600,fontSize:14}}>Annuler</button>
               <button onClick={()=>refusePrestation(refusingId, refusalReason)} disabled={!refusalReason.trim() || !!savingIds[refusingId]} style={{padding:'8px 16px',borderRadius:6,border:'1px solid #fca5a5',background:'#fee2e2',color:'#991b1b',cursor:'pointer',fontWeight:600,fontSize:14,opacity: !refusalReason.trim() ? 0.5 : 1}}>Confirmer le refus</button>
             </div>
           </div>

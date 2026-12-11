@@ -196,7 +196,10 @@ function createPool() {
   // Fallback to PostgreSQL
   console.log('[DB] Using PostgreSQL:', DATABASE_URL.split('@')[1]?.split('/')[0] || 'unknown')
 
-  const pgOptions = { connectionString: DATABASE_URL }
+  const pgOptions = {
+    connectionString: DATABASE_URL,
+    connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS) || 10000,
+  }
   try {
     const fs = require('fs')
     // For OVH CloudDB or standard deployments, try custom CA first, then fall back to system defaults

@@ -43,14 +43,14 @@ export default function PharmacienStatistics() {
         <div>
           <label style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 4 }}>Année</label>
           <select value={year} onChange={e => setYear(Number(e.target.value))}
-            style={{ padding: '8px 14px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 14, background: '#fff' }}>
+            style={{ padding: '8px 14px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 14, background:'var(--card)' }}>
             {years.map(y => <option key={y} value={y}>{y}</option>)}
           </select>
         </div>
         <div>
           <label style={{ fontSize: 12, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', marginBottom: 4 }}>Mois</label>
           <select value={month} onChange={e => setMonth(Number(e.target.value))}
-            style={{ padding: '8px 14px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 14, background: '#fff' }}>
+            style={{ padding: '8px 14px', border: '1px solid #e5e7eb', borderRadius: 8, fontSize: 14, background:'var(--card)' }}>
             <option value={0}>Toute l'année</option>
             {MONTHS_FR.map((m, i) => <option key={i+1} value={i+1}>{m}</option>)}
           </select>
@@ -83,7 +83,7 @@ export default function PharmacienStatistics() {
           </div>
 
           {/* Par pharmacien */}
-          <h3 style={{ fontSize: 15, fontWeight: 700, color: '#1f2937', marginBottom: 12 }}>Par pharmacien</h3>
+          <h3 style={{ fontSize: 15, fontWeight: 700, color:'var(--text)', marginBottom: 12 }}>Par pharmacien</h3>
           {data.by_user.length === 0 ? (
             <div style={{ color: '#9ca3af', fontSize: 14, padding: '12px 0' }}>Aucune donnée pour cette période</div>
           ) : (
@@ -100,7 +100,7 @@ export default function PharmacienStatistics() {
                 </thead>
                 <tbody>
                   {data.by_user.map((row, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? '#fff' : '#faf5ff' }}>
+                    <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)' }}>
                       <td style={{ padding: '10px 14px', fontWeight: 600 }}>{row.full_name}</td>
                       <td style={{ padding: '10px 14px', color: '#7e22ce', fontSize: 13 }}>{row.analytic_name || '—'}</td>
                       <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700 }}>{row.total_hours}h</td>
@@ -116,7 +116,7 @@ export default function PharmacienStatistics() {
           {/* Par mois (si année entière) */}
           {month === 0 && data.by_month && data.by_month.length > 0 && (
             <>
-              <h3 style={{ fontSize: 15, fontWeight: 700, color: '#1f2937', marginBottom: 12 }}>Répartition mensuelle</h3>
+              <h3 style={{ fontSize: 15, fontWeight: 700, color:'var(--text)', marginBottom: 12 }}>Répartition mensuelle</h3>
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                   <thead>
@@ -129,7 +129,7 @@ export default function PharmacienStatistics() {
                   </thead>
                   <tbody>
                     {data.by_month.map((row, i) => (
-                      <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? '#fff' : '#faf5ff' }}>
+                      <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)' }}>
                         <td style={{ padding: '10px 14px', fontWeight: 600 }}>{MONTHS_FR[Number(row.month) - 1]}</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700 }}>{row.total_hours}h</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right' }}>{row.total_days}</td>
@@ -145,7 +145,7 @@ export default function PharmacienStatistics() {
           {/* Par analytique */}
           {data.by_analytic && data.by_analytic.length > 0 && (
             <>
-              <h3 style={{ fontSize: 15, fontWeight: 700, color: '#1f2937', margin: '28px 0 12px' }}>Par analytique</h3>
+              <h3 style={{ fontSize: 15, fontWeight: 700, color:'var(--text)', margin: '28px 0 12px' }}>Par analytique</h3>
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                   <thead>
@@ -158,7 +158,7 @@ export default function PharmacienStatistics() {
                   </thead>
                   <tbody>
                     {data.by_analytic.map((row, i) => (
-                      <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? '#fff' : '#faf5ff' }}>
+                      <tr key={i} style={{ borderBottom: '1px solid #f3f4f6', background: i % 2 === 0 ? 'var(--card)' : 'var(--row-alt)' }}>
                         <td style={{ padding: '10px 14px', fontWeight: 600, color: '#7e22ce' }}>{row.analytic_name || '—'}</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700 }}>{row.total_hours}h</td>
                         <td style={{ padding: '10px 14px', textAlign: 'right' }}>{row.total_days}</td>

@@ -132,7 +132,7 @@ const ActivitiesCards = forwardRef(function ActivitiesCards({ email, ebrigade_id
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'start'}}>
                 <div>
                   <div style={{fontSize:14,color:'#6b7280',fontWeight:600}}>DATE</div>
-                  <div style={{fontSize:18,fontWeight:700,color:'#1f2937'}}>
+                  <div style={{fontSize:18,fontWeight:700,color:'var(--text)'}}>
                     {activity.date ? new Date(activity.date).toLocaleDateString('fr-FR', {weekday:'short', month:'short', day:'numeric'}) : '—'}
                   </div>
                 </div>
@@ -147,7 +147,7 @@ const ActivitiesCards = forwardRef(function ActivitiesCards({ email, ebrigade_id
               {/* Analytique et Code */}
               <div>
                 <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:4}}>ANALYTIQUE</div>
-                <div style={{fontSize:14,fontWeight:600,color:'#1f2937'}}>
+                <div style={{fontSize:14,fontWeight:600,color:'var(--text)'}}>
                   {activity.analytic_name || activity.analytic_code || '—'}
                 </div>
                 {activity.analytic_code && activity.analytic_code !== activity.analytic_name && (

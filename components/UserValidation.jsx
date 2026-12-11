@@ -170,7 +170,7 @@ export default function UserValidation() {
       <div style={{ display: 'flex', gap: 0, borderBottom: '2px solid #e5e7eb', marginBottom: 4 }}>
         <button onClick={() => setMainTab('pending')} style={{
           padding: '10px 20px', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 700,
-          background: mainTab === 'pending' ? '#fff' : 'transparent',
+          background: mainTab === 'pending' ? 'var(--card)' : 'transparent',
           color: mainTab === 'pending' ? '#1d4ed8' : '#6b7280',
           borderBottom: mainTab === 'pending' ? '2px solid #1d4ed8' : '2px solid transparent',
           marginBottom: -2
@@ -180,17 +180,17 @@ export default function UserValidation() {
         </button>
         <button onClick={() => setMainTab('invited')} style={{
           padding: '10px 20px', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 700,
-          background: mainTab === 'invited' ? '#fff' : 'transparent',
+          background: mainTab === 'invited' ? 'var(--card)' : 'transparent',
           color: mainTab === 'invited' ? '#6b7280' : '#6b7280',
           borderBottom: mainTab === 'invited' ? '2px solid #6b7280' : '2px solid transparent',
           marginBottom: -2
         }}>
           Invitations envoyées
-          {invited.length > 0 && <span style={{ marginLeft: 6, padding: '1px 7px', borderRadius: 10, background: '#f3f4f6', color: '#374151', fontSize: 11, fontWeight: 700 }}>{invited.length}</span>}
+          {invited.length > 0 && <span style={{ marginLeft: 6, padding: '1px 7px', borderRadius: 10, background:'var(--row-alt)', color:'var(--text-secondary)', fontSize: 11, fontWeight: 700 }}>{invited.length}</span>}
         </button>
         <button onClick={() => { setMainTab('history'); if (!history.length) fetchHistory() }} style={{
           padding: '10px 20px', border: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 700,
-          background: mainTab === 'history' ? '#fff' : 'transparent',
+          background: mainTab === 'history' ? 'var(--card)' : 'transparent',
           color: mainTab === 'history' ? '#1d4ed8' : '#6b7280',
           borderBottom: mainTab === 'history' ? '2px solid #1d4ed8' : '2px solid transparent',
           marginBottom: -2
@@ -207,18 +207,18 @@ export default function UserValidation() {
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
-                <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color: '#374151', fontSize: 11, textTransform: 'uppercase' }}>Utilisateur</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color: '#374151', fontSize: 11, textTransform: 'uppercase' }}>Email</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color: '#374151', fontSize: 11, textTransform: 'uppercase' }}>Rôle</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color: '#374151', fontSize: 11, textTransform: 'uppercase' }}>Validé par</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color: '#374151', fontSize: 11, textTransform: 'uppercase' }}>Date</th>
+                <tr style={{ background:'var(--row-alt)', borderBottom: '1px solid #e5e7eb' }}>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color:'var(--text-secondary)', fontSize: 11, textTransform: 'uppercase' }}>Utilisateur</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color:'var(--text-secondary)', fontSize: 11, textTransform: 'uppercase' }}>Email</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color:'var(--text-secondary)', fontSize: 11, textTransform: 'uppercase' }}>Rôle</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color:'var(--text-secondary)', fontSize: 11, textTransform: 'uppercase' }}>Validé par</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 700, color:'var(--text-secondary)', fontSize: 11, textTransform: 'uppercase' }}>Date</th>
                 </tr>
               </thead>
               <tbody>
                 {history.map(h => (
                   <tr key={h.id} style={{ borderBottom: '1px solid #f3f4f6' }}>
-                    <td style={{ padding: '10px 12px', fontWeight: 600, color: '#1f2937' }}>{h.first_name} {h.last_name}</td>
+                    <td style={{ padding: '10px 12px', fontWeight: 600, color:'var(--text)' }}>{h.first_name} {h.last_name}</td>
                     <td style={{ padding: '10px 12px', color: '#6b7280' }}>{h.email}</td>
                     <td style={{ padding: '10px 12px' }}>
                       <span style={{ background: '#ede9fe', color: '#6d28d9', padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 700 }}>{h.role}</span>
@@ -250,14 +250,14 @@ export default function UserValidation() {
             invited.map(user => (
               <div key={user.id} style={{
                 display: 'flex', alignItems: 'center',
-                background: '#f9fafb', border: '1px solid #e5e7eb',
+                background:'var(--row-alt)', border: '1px solid #e5e7eb',
                 borderLeft: '4px solid #9ca3af',
                 borderRadius: 8, overflow: 'hidden'
               }}>
                 <div style={{ flex: 1, padding: '14px 16px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 14, fontWeight: 700, color: '#6b7280' }}>{user.first_name || '—'} {user.last_name || ''}</span>
-                    <span style={{ fontSize: 11, fontWeight: 600, padding: '3px 8px', borderRadius: 4, background: '#f3f4f6', color: '#6b7280' }}>{user.telephone ? 'Pas encore connecté' : (user.onboarding_status === 'pending_validation' ? 'Onboarding incomplet' : 'Pas encore connecté')}</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, padding: '3px 8px', borderRadius: 4, background:'var(--row-alt)', color: '#6b7280' }}>{user.telephone ? 'Pas encore connecté' : (user.onboarding_status === 'pending_validation' ? 'Onboarding incomplet' : 'Pas encore connecté')}</span>
                     {user.role && <span style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, background: '#ede9fe', color: '#6d28d9', fontWeight: 600 }}>{user.role}</span>}
                   </div>
                   <div style={{ fontSize: 12, color: '#9ca3af' }}>{user.email}</div>
@@ -280,7 +280,7 @@ export default function UserValidation() {
           <div style={{ fontSize: 24, fontWeight: 700, color: '#15803d' }}>{counts.ready}</div>
           <div style={{ fontSize: 12, color: '#16a34a', marginTop: 2 }}>Prêts à valider</div>
         </div>
-        <div style={{ padding: '14px 16px', background: '#fffbeb', borderRadius: 8, border: '1px solid #fde68a', textAlign: 'center' }}>
+        <div style={{ padding: '14px 16px', background:'var(--thead-bg)', borderRadius: 8, border: '1px solid #fde68a', textAlign: 'center' }}>
           <div style={{ fontSize: 24, fontWeight: 700, color: '#b45309' }}>{counts.incomplete}</div>
           <div style={{ fontSize: 12, color: '#d97706', marginTop: 2 }}>Infos manquantes</div>
         </div>
@@ -291,7 +291,7 @@ export default function UserValidation() {
         {tabs.map(t => (
           <button key={t.key} onClick={() => setFilterTab(t.key)} style={{
             padding: '8px 14px', border: 'none', borderRadius: '6px 6px 0 0', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-            background: filterTab === t.key ? '#fff' : 'transparent',
+            background: filterTab === t.key ? 'var(--card)' : 'transparent',
             color: filterTab === t.key ? '#1d4ed8' : '#6b7280',
             borderBottom: filterTab === t.key ? '2px solid #1d4ed8' : '2px solid transparent',
             marginBottom: -2,
@@ -324,7 +324,7 @@ export default function UserValidation() {
               >
                 <div style={{ flex: 1, padding: '14px 16px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: '#1f2937' }}>{user.first_name} {user.last_name}</span>
+                    <span style={{ fontSize: 14, fontWeight: 700, color:'var(--text)' }}>{user.first_name} {user.last_name}</span>
                     <span style={{ fontSize: 11, fontWeight: 600, padding: '3px 8px', borderRadius: 4, background: cs.badge, color: cs.badgeText }}>{cs.label}</span>
                     {user.role && <span style={{ fontSize: 11, padding: '3px 8px', borderRadius: 4, background: '#ede9fe', color: '#6d28d9', fontWeight: 600 }}>{user.role}</span>}
                   </div>
@@ -351,11 +351,11 @@ export default function UserValidation() {
       {/* Modal de validation */}
       {viewing && (
         <div style={{ position: 'fixed', left: 0, top: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
-          <div style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 560, maxHeight: '92vh', overflow: 'auto', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+          <div style={{ background:'var(--card)', borderRadius: 12, width: '100%', maxWidth: 560, maxHeight: '92vh', overflow: 'auto', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
 
             <div style={{ padding: '20px 24px', borderBottom: '1px solid #e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: '#1f2937' }}>{viewing.first_name} {viewing.last_name}</div>
+                <div style={{ fontSize: 18, fontWeight: 700, color:'var(--text)' }}>{viewing.first_name} {viewing.last_name}</div>
                 <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{viewing.email}</div>
               </div>
               <button onClick={() => setViewing(null)} style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#9ca3af', lineHeight: 1, padding: '4px 8px' }}>x</button>
@@ -374,43 +374,45 @@ export default function UserValidation() {
                 </div>
               )}
 
-              {(viewing.telephone || viewing.fonction || viewing.company || viewing.address) && (
-                <div style={{ background: '#f9fafb', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  {viewing.telephone && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Téléphone</div><div style={{ fontSize: 13, color: '#1f2937' }}>{viewing.telephone}</div></div>}
-                  {viewing.fonction && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Fonction</div><div style={{ fontSize: 13, color: '#1f2937' }}>{viewing.fonction}</div></div>}
-                  {viewing.company && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Entreprise</div><div style={{ fontSize: 13, color: '#1f2937' }}>{viewing.company}</div></div>}
-                  {viewing.address && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Adresse</div><div style={{ fontSize: 13, color: '#1f2937' }}>{viewing.address}</div></div>}
+              {(viewing.telephone || viewing.fonction || viewing.company || viewing.address || viewing.pickup_address) && (
+                <div style={{ background:'var(--row-alt)', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  {viewing.telephone && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Téléphone</div><div style={{ fontSize: 13, color:'var(--text)' }}>{viewing.telephone}</div></div>}
+                  {viewing.fonction && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Fonction</div><div style={{ fontSize: 13, color:'var(--text)' }}>{viewing.fonction}</div></div>}
+                  {viewing.company && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Entreprise</div><div style={{ fontSize: 13, color:'var(--text)' }}>{viewing.company}</div></div>}
+                  {viewing.address && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Adresse</div><div style={{ fontSize: 13, color:'var(--text)' }}>{viewing.address}</div></div>}
+                  {viewing.pickup_address && <div><div style={{ fontSize: 11, fontWeight: 600, color: '#9ca3af' }}>Prise en charge</div><div style={{ fontSize: 13, color:'var(--text)' }}>{viewing.pickup_address}</div></div>}
                 </div>
               )}
 
               <div style={{ display: 'grid', gap: 12 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>Rôle *</span>
+                  <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)' }}>Rôle *</span>
                   <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} style={{ padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14 }}>
                     <option value="">-- Sélectionner un rôle --</option>
                     <option value="INFI">Infirmier</option>
                     <option value="MED">Médecin</option>
+                    <option value="dispatcheur">Dispatcheur</option>
                     <option value="moderator">Modérateur</option>
                     <option value="comptabilite">Comptabilité</option>
                     <option value="admin">Admin</option>
                   </select>
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>Liaison eBrigade ID</span>
+                  <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)' }}>Liaison eBrigade ID</span>
                   <input type="text" value={form.liaison_ebrigade_id} onChange={e => setForm({ ...form, liaison_ebrigade_id: e.target.value })} style={{ padding: '9px 12px', border: '1px solid #d1d5db', borderRadius: 6, fontSize: 14 }} placeholder="ID de liaison avec eBrigade" />
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>NISS</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)' }}>NISS</span>
                     <input type="text" value={form.niss} onChange={e => setForm({ ...form, niss: fmtNiss(e.target.value) })} style={{ padding: '9px 12px', border: `1px solid ${form.niss ? '#10b981' : '#d1d5db'}`, borderRadius: 6, fontSize: 14 }} placeholder="94.05.06-421.50" />
                   </label>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>BCE</span>
+                    <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)' }}>BCE</span>
                     <input type="text" value={form.bce} onChange={e => setForm({ ...form, bce: e.target.value })} style={{ padding: '9px 12px', border: `1px solid ${form.bce ? '#10b981' : '#d1d5db'}`, borderRadius: 6, fontSize: 14 }} placeholder="Numéro BCE" />
                   </label>
                 </div>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: '#374151' }}>Compte bancaire</span>
+                  <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)' }}>Compte bancaire</span>
                   <input type="text" value={form.account} onChange={e => setForm({ ...form, account: fmtIban(e.target.value) })} style={{ padding: '9px 12px', border: `1px solid ${form.account ? '#10b981' : '#d1d5db'}`, borderRadius: 6, fontSize: 14 }} placeholder="BE88 0000 0000 0000" />
                 </label>
               </div>

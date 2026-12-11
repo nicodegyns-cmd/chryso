@@ -1,4 +1,10 @@
 import React, { useEffect, useMemo, useState, useImperativeHandle, forwardRef, useRef, useCallback } from 'react'
+import { useRouter } from 'next/router'
+import { openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
+import { readProofAsDataUrl } from '../lib/readProofFile'
+import { toLocalISODate, dateKey } from '../lib/localDate'
+import { splitGardeSortieHours } from '../lib/gardeHours'
+import NativeDateRangeField from './NativeDateRangeField'
 
 function parseTimeToMinutes(value) {
   if (!value) return null
@@ -26,6 +32,81 @@ function parseExpenses(row) {
   return []
 }
 
+/** Fill garde/sortie line amounts + hourly rates so the récap never shows « × 0€ » while the total is correct. */
+function enrichConfirmBreakdown(preview) {
+  if (!preview) return preview
+  const round2 = (v) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100
+  const gH = Number(preview.garde_hours || 0)
+  const sH = Number(preview.sortie_hours || 0)
+  const oH = Number(preview.overtime_hours || 0)
+  const hA = Number(preview.hours_actual || 0)
+  const hoursBasis = gH || sH || hA || 0
+
+  const detailed = { ...(preview.rates?.detailed || {}) }
+  let rateInfi = Number(detailed.garde_infi || detailed.sortie_infi || preview.rates?.infi || 0)
+  let rateMed = Number(detailed.garde_med || detailed.sortie_med || preview.rates?.med || 0)
+
+  // Derive hourly rate from the estimated total when detailed rates are missing/zero
+  if (hoursBasis > 0) {
+    if (!(rateInfi > 0) && Number(preview.estimated_infi) > 0) {
+      rateInfi = round2(Number(preview.estimated_infi) / hoursBasis)
+    }
+    if (!(rateMed > 0) && Number(preview.estimated_med) > 0) {
+      rateMed = round2(Number(preview.estimated_med) / hoursBasis)
+    }
+  }
+
+  if (gH > 0) {
+    if (!(Number(detailed.garde_infi) > 0) && rateInfi > 0) detailed.garde_infi = rateInfi
+    if (!(Number(detailed.garde_med) > 0) && rateMed > 0) detailed.garde_med = rateMed
+  }
+  if (sH > 0) {
+    if (!(Number(detailed.sortie_infi) > 0) && rateInfi > 0) detailed.sortie_infi = rateInfi
+    if (!(Number(detailed.sortie_med) > 0) && rateMed > 0) detailed.sortie_med = rateMed
+  }
+  // Hours booked as "heures réelles" only → show them as garde line for the récap
+  if (gH === 0 && sH === 0 && hA > 0) {
+    preview.garde_hours = hA
+    if (rateInfi > 0) detailed.garde_infi = rateInfi
+    if (rateMed > 0) detailed.garde_med = rateMed
+  }
+
+  const gardeH = Number(preview.garde_hours || 0)
+  const sortieH = Number(preview.sortie_hours || 0)
+  const gInfi = Number(detailed.garde_infi || 0)
+  const gMed = Number(detailed.garde_med || 0)
+  const sInfi = Number(detailed.sortie_infi || gInfi || 0)
+  const sMed = Number(detailed.sortie_med || gMed || 0)
+
+  preview.garde_amount_infi = round2(gardeH * gInfi)
+  preview.garde_amount_med = round2(gardeH * gMed)
+  preview.sortie_amount_infi = round2(sortieH * sInfi)
+  preview.sortie_amount_med = round2(sortieH * sMed)
+  preview.overtime_amount_infi = round2(oH * gInfi)
+  preview.overtime_amount_med = round2(oH * gMed)
+
+  // If line amounts still don't add up (e.g. only total was known), pin the main line to the estimate
+  if (Number(preview.estimated_med) > 0 && preview.garde_amount_med === 0 && gardeH > 0 && gMed > 0) {
+    preview.garde_amount_med = round2(preview.estimated_med)
+  }
+  if (Number(preview.estimated_infi) > 0 && preview.garde_amount_infi === 0 && gardeH > 0 && gInfi > 0) {
+    preview.garde_amount_infi = round2(preview.estimated_infi)
+  }
+
+  preview.rates = {
+    ...(preview.rates || {}),
+    infi: rateInfi || preview.rates?.infi || 0,
+    med: rateMed || preview.rates?.med || 0,
+    detailed: {
+      garde_infi: gInfi,
+      garde_med: gMed,
+      sortie_infi: sInfi,
+      sortie_med: sMed,
+    },
+  }
+  return preview
+}
+
 function resolveEbrigadeDurationHours(item) {
   const start = parseTimeToMinutes(item?.ebrigade_start_time || item?.startTime)
   const end = parseTimeToMinutes(item?.ebrigade_end_time || item?.endTime)
@@ -50,6 +131,7 @@ function isNonRemuneratedFormation(item) {
 }
 
 const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
+  const router = useRouter()
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -65,6 +147,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
   const [saving, setSaving] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [confirmPreview, setConfirmPreview] = useState(null)
+  const [deadlineModal, setDeadlineModal] = useState(null)
   // read role from localStorage into reactive state so updates are picked up
   const [clientRole, setClientRole] = useState(typeof window !== 'undefined' ? localStorage.getItem('role') : null)
 
@@ -81,24 +164,21 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     setEditing(null)
     setConfirmOpen(false)
     setConfirmPreview(null)
+    setRatePreview(null)
   }
 
-  // Initialize date filters to show previous month and current month
+  // Initialize date filters: previous month → end of next month (local timezone)
   useEffect(() => {
     const today = new Date()
-    
+
     // Get first day of previous month
     const prevMonth = new Date(today.getFullYear(), today.getMonth() - 1, 1)
-    const dateFromValue = prevMonth.toISOString().split('T')[0]
-    
-    // Get last day of current month (for users) or next month (for admin/moderator)
-    const currentRole = typeof window !== 'undefined' ? localStorage.getItem('role') : null
-    const isPrivileged = currentRole === 'admin' || currentRole === 'moderateur'
-    const endMonth = isPrivileged
-      ? new Date(today.getFullYear(), today.getMonth() + 2, 0)
-      : new Date(today.getFullYear(), today.getMonth() + 1, 0)
-    const dateToValue = endMonth.toISOString().split('T')[0]
-    
+    const dateFromValue = toLocalISODate(prevMonth)
+
+    // Last day of next month (users must see upcoming eBrigade cards, e.g. September in August)
+    const endMonth = new Date(today.getFullYear(), today.getMonth() + 2, 0)
+    const dateToValue = toLocalISODate(endMonth)
+
     setDateFrom(dateFromValue)
     setDateTo(dateToValue)
   }, [])
@@ -115,6 +195,24 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
   }, [])
   // keep existing code using `role` working by aliasing to `clientRole`
   const role = clientRole || null
+
+  // Ne renvoyer un rôle QUE s'il désigne une profession (MED/INFI).
+  // Les rôles applicatifs (admin, moderator, user, comptabilite) ne doivent pas
+  // servir au calcul : dans ce cas on laisse le serveur résoudre le rôle via
+  // l'email du prestataire concerné, pas celui du visiteur connecté.
+  function professionRoleOrNull(r) {
+    const low = String(r || '').toLowerCase()
+    if (low.includes('infi') || low.includes('infir') || low.includes('nurs')) return 'INFI'
+    if (low.includes('med') || low.includes('médec') || low.includes('doctor')) return 'MED'
+    return null
+  }
+
+  // Email du prestataire concerné (celui à qui appartient la prestation),
+  // avec repli sur l'email de la session (cas où l'utilisateur saisit lui-même).
+  function prestataireEmail(ed) {
+    return (ed && (ed.user_email || ed.email)) ||
+      (typeof window !== 'undefined' ? localStorage.getItem('email') : null) || null
+  }
 
   // Derived flags for the edit modal rendering
   // Always use ANALYTIQUE if available (from eBrigade or local activity)
@@ -178,6 +276,10 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
   }, [editing, editingIsGarde])
   const editingIsPermanence = _editPayTypeLower.includes('permanence')
   const editingIsAPS = _isSimpleType(_editPayTypeLower) || _isSimpleType(_editPayTypeDirect)
+  // Formulaire « Simple » (config activité) = heures réelles + supp uniquement
+  const editingIsSimpleForm = !!editing && (editing.hour_entry_type === 'simple' || editingIsAPS)
+  // Uniquement si l'admin a coché « forfait déplacement » sur l'activité
+  const showTravelAllowance = !!editing?.enable_travel_allowance
   const editingIsRMP = _editPayTypeLower.includes('rmp') || _editPayTypeDirect.includes('rmp')
 
   useEffect(() => {
@@ -213,8 +315,8 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
             ...a,
             isActivity: true,  // Mark as activity to distinguish from prestation
             status: 'À saisir',  // Default status for activities
-            id: `act_${a.id}`,  // Prefix ID to avoid collisions
-            originalActivityId: a.id
+            id: typeof a.id === 'number' || /^\d+$/.test(String(a.id)) ? `act_${a.id}` : a.id,
+            originalActivityId: typeof a.id === 'number' || /^\d+$/.test(String(a.id)) ? Number(a.id) : (a._mapped_activity_id || null),
           }))
           console.log('Activities mapped:', activities)
 
@@ -270,21 +372,21 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     )
   }
 
-  const today = new Date().toISOString().slice(0,10)
+  const today = toLocalISODate(new Date())
 
-  // Build a set of keys for existing prestations, to hide duplicate activity cards.
-  // Uses ebrigade_activity_code (E_CODE) as primary key — matches activity.analytic_code (also E_CODE).
-  // Falls back to analytic_id with a distinct prefix to avoid cross-type collisions.
+  function slotStart(value) {
+    const s = String(value || '').trim()
+    const m = s.match(/(\d{1,2}):(\d{2})/)
+    if (!m) return ''
+    return `${String(m[1]).padStart(2, '0')}:${m[2]}`
+  }
+
   const prestationKeys = useMemo(() => {
     const keys = new Set()
     items.forEach(p => {
-      if (!p.isActivity && p.date) {
-        if (p.ebrigade_activity_code) {
-          keys.add(`${p.date}__ecode__${p.ebrigade_activity_code}`)
-        }
-        if (p.analytic_id) {
-          keys.add(`${p.date}__anid__${p.analytic_id}`)
-        }
+      if (!p.isActivity && p.date && p.ebrigade_activity_code) {
+        const start = slotStart(p.ebrigade_start_time)
+        keys.add(`${dateKey(p.date)}__ecode__${p.ebrigade_activity_code}__${start}`)
       }
     })
     return keys
@@ -294,20 +396,23 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     // Hide activity card when a prestation already exists for same date + activity.
     // activity.analytic_code = eBrigade E_CODE; prestation.ebrigade_activity_code = saved E_CODE.
     if (p.isActivity && p.date) {
-      // Primary: match by E_CODE (most specific — avoids cross-activity collisions)
-      if (p.analytic_code && prestationKeys.has(`${p.date}__ecode__${p.analytic_code}`)) return false
-      // Fallback: match by analytic_id ONLY when activity has no E_CODE (rare unmapped case)
-      if (!p.analytic_code && p.analytic_id && prestationKeys.has(`${p.date}__anid__${p.analytic_id}`)) return false
+      const code = p.analytic_code || p.ebrigade_activity_code
+      if (code) {
+        const start = slotStart(p.startTime || p.ebrigade_start_time)
+        const day = dateKey(p.date)
+        if (prestationKeys.has(`${day}__ecode__${code}__${start}`) || prestationKeys.has(`${day}__ecode__${code}__`)) return false
+      }
     }
     if (statusFilter && p.status !== statusFilter) return false
     // showUpcoming now filters to show only items that need hours to be declared (not filled)
     if (showUpcoming){ if (isFilled(p)) return false }
-    if (dateFrom){ if (!p.date || p.date < dateFrom) return false }
-    if (dateTo){ if (!p.date || p.date > dateTo) return false }
+    if (dateFrom){ if (!p.date || dateKey(p.date) < dateFrom) return false }
+    if (dateTo){ if (!p.date || dateKey(p.date) > dateTo) return false }
     return true
   })
 
   async function openEdit(p){
+    setRatePreview(null)
     console.log('[openEdit] Clicked on prestation:', p)
     console.log('[openEdit] Current role:', role, clientRole)
     console.log('[openEdit] Prestation data:', {
@@ -356,51 +461,55 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
           // Primary: match by E_CODE (ebrigade_activity_code). Fallback: analytic_id only
           // if prestation has no E_CODE (legacy records), to avoid cross-activity matches.
           const existingFromApi = checkData.prestations?.find(prest => {
-            if (prest.status === 'Envoyé à la facturation') return false
-            if (prest.ebrigade_activity_code && p.analytic_code)
-              return prest.ebrigade_activity_code === p.analytic_code
-            if (!prest.ebrigade_activity_code && prest.analytic_id && p.analytic_id)
+            if (prest.ebrigade_activity_code && p.analytic_code) {
+              if (prest.ebrigade_activity_code !== p.analytic_code) return false
+              const wanted = slotStart(p.startTime || p.ebrigade_start_time)
+              const saved = slotStart(prest.ebrigade_start_time)
+              if (wanted && saved && wanted !== saved) return false
+              return true
+            }
+            if (!prest.ebrigade_activity_code && !p.analytic_code && prest.analytic_id && p.analytic_id)
               return prest.analytic_id === p.analytic_id
             return false
           })
           
           if (existingFromApi && existingFromApi.id) {
             console.log('[openEdit] ✅ FOUND existing prestation in API (id=' + existingFromApi.id + ')')
-            // Fetch full details of this prestation
-            const fullResp = await fetch(`/api/prestations/${existingFromApi.id}`)
-            if (fullResp.ok) {
-              const fullData = await fullResp.json()
-              
-              // For Garde types: migrate hours_actual to sortie_hours if needed
-              let migratedData = {...fullData}
-              const apiPayTypeLower = String(
-                fullData.ebrigade_activity_type ||
-                fullData.analytic_name ||
-                fullData.pay_type ||
-                ''
-              ).toLowerCase()
-              
-              const isGardeApi = apiPayTypeLower.includes('garde')
-              if (isGardeApi && migratedData.hours_actual && !migratedData.sortie_hours) {
-                console.log('[openEdit] 🔄 Migrating hours_actual → sortie_hours for Garde (API path)')
-                migratedData.sortie_hours = migratedData.hours_actual
-                migratedData.hours_actual = null
+            let sourceRow = existingFromApi
+            try {
+              const fullResp = await fetch(`/api/prestations/${existingFromApi.id}`)
+              if (fullResp.ok) {
+                sourceRow = await fullResp.json()
               }
-              // For APS/RMP/REG: pre-populate hours_actual from eBrigade duration if empty
-              const isSimpleApi = apiPayTypeLower.includes('aps') || apiPayTypeLower.includes('rmp') || apiPayTypeLower.includes('reg')
-              if (isSimpleApi && (migratedData.hours_actual === null || migratedData.hours_actual === undefined)) {
-                const ebDur = resolveEbrigadeDurationHours(p)
-                if (ebDur) migratedData.hours_actual = ebDur
-              }
-              
-              setEditing({
-                ...migratedData,
-                expenses: parseExpenses(migratedData),
-                isActivity: true,
-                isEBrigade: true
-              })
-              return
+            } catch (_) {}
+
+            let migratedData = { ...sourceRow }
+            const apiPayTypeLower = String(
+              sourceRow.ebrigade_activity_type ||
+              sourceRow.analytic_name ||
+              sourceRow.pay_type ||
+              ''
+            ).toLowerCase()
+
+            const isGardeApi = apiPayTypeLower.includes('garde')
+            if (isGardeApi && migratedData.hours_actual && !migratedData.sortie_hours) {
+              migratedData.sortie_hours = migratedData.hours_actual
+              migratedData.hours_actual = null
             }
+            const isSimpleApi = apiPayTypeLower.includes('aps') || apiPayTypeLower.includes('rmp') || apiPayTypeLower.includes('reg')
+            if (isSimpleApi && (migratedData.hours_actual === null || migratedData.hours_actual === undefined)) {
+              const ebDur = resolveEbrigadeDurationHours(p)
+              if (ebDur) migratedData.hours_actual = ebDur
+            }
+
+            setEditing({
+              ...migratedData,
+              expenses: parseExpenses(migratedData),
+              isActivity: true,
+              isEBrigade: true,
+              user_email: email,
+            })
+            return
           }
         }
       } catch (apiErr) {
@@ -413,11 +522,15 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
       // to avoid cross-activity pre-filling when two activities share the same analytic_id.
       let existingPrestation = items.find(prest => {
         if (prest.isActivity || prest.id?.toString().startsWith('act_')) return false
-        if (prest.date !== p.date) return false
-        if (prest.status === 'Envoyé à la facturation') return false
-        if (prest.ebrigade_activity_code && p.analytic_code)
-          return prest.ebrigade_activity_code === p.analytic_code
-        if (!prest.ebrigade_activity_code && prest.analytic_id && p.analytic_id)
+        if (dateKey(prest.date) !== dateKey(p.date)) return false
+        if (prest.ebrigade_activity_code && p.analytic_code) {
+          if (prest.ebrigade_activity_code !== p.analytic_code) return false
+          const wanted = slotStart(p.startTime || p.ebrigade_start_time)
+          const saved = slotStart(prest.ebrigade_start_time)
+          if (wanted && saved && wanted !== saved) return false
+          return true
+        }
+        if (!prest.ebrigade_activity_code && !p.analytic_code && prest.analytic_id && p.analytic_id)
           return prest.analytic_id === p.analytic_id
         return false
       })
@@ -466,11 +579,13 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         analytic_code: p.analytic_code,
         pay_type: p.pay_type,
         date: p.date,
-        remuneration_infi: p.remuneration_infi,
-        remuneration_med: p.remuneration_med,
+        // Montants calculés à l'enregistrement / estimate — pas les taux horaires activité
+        remuneration_infi: null,
+        remuneration_med: null,
         hours_actual: (() => {
           const _pt = (p.ebrigade_activity_type || p.pay_type || '').toLowerCase()
-          if (_pt.includes('aps') || _pt.includes('rmp') || _pt.includes('reg')) {
+          const isSimpleLayout = p.hour_entry_type === 'simple' || _pt.includes('aps') || _pt.includes('rmp') || _pt.includes('reg')
+          if (isSimpleLayout) {
             return resolveEbrigadeDurationHours(p) || null
           }
           return null
@@ -488,6 +603,9 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         ebrigade_activity_name: p.ebrigade_activity_name || null,
         ebrigade_activity_type: p.ebrigade_activity_type || null,
         hour_entry_type: p.hour_entry_type || null,
+        enable_travel_allowance: !!p.enable_travel_allowance,
+        // Local activities.id used to resolve rates (avoid picking another activity with same eBrigade pattern)
+        activity_id: p._mapped_activity_id || p.originalActivityId || (typeof p.id === 'number' ? p.id : null) || null,
         ebrigade_personnel_id: p.ebrigade_personnel_id || null,
         ebrigade_personnel_name: p.ebrigade_personnel_name || null,
         status: 'À saisir',
@@ -507,9 +625,9 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     
     console.log('[openEdit] NOT an activity, treating as prestation edit')
 
-    // For existing prestations, ensure invoice/request references exist
+    // For existing prestations, ensure request_ref exists (not invoice_number — réservé à l'export)
     try{
-      if (!p.invoice_number && !p.request_ref){
+      if (!p.request_ref){
         const resp = await fetch('/api/prestations/generate_invoice_number', {
           method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id: p.id })
         })
@@ -636,17 +754,25 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         }
       }
       
-      // For Garde activities: auto-calculate garde_hours from total duration - sortie_hours
+      // For Garde activities: same logic as encodage manuel (excédent sortie → heures sup)
       const effectiveDurationForPreview = resolveEbrigadeDurationHours(editing)
+      let overtimeHoursForPreview = editing.overtime_hours || 0
       if (payLowerForPreview.includes('garde') && effectiveDurationForPreview && editing.sortie_hours !== null && editing.sortie_hours !== undefined) {
-        gardeHoursForPreview = effectiveDurationForPreview - editing.sortie_hours
+        const split = splitGardeSortieHours(effectiveDurationForPreview, editing.sortie_hours)
+        if (split) {
+          gardeHoursForPreview = split.garde_hours
+          sortieHoursForPreview = split.sortie_hours
+          overtimeHoursForPreview = split.overtime_hours > 0
+            ? split.overtime_hours
+            : (editing.overtime_hours || 0)
+        }
       }
       
       const preview = {
         hours_actual: editing.hours_actual || 0,
         garde_hours: gardeHoursForPreview,
         sortie_hours: sortieHoursForPreview,
-        overtime_hours: editing.overtime_hours || 0,
+        overtime_hours: overtimeHoursForPreview,
         expense_amount: (editing.expenses||[]).reduce((s,e)=>s+Number(e.amount||0),0)
       }
 
@@ -656,11 +782,14 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         preview.estimated_infi = Number(editing.remuneration_infi || 0)
         preview.estimated_med = Number(editing.remuneration_med || 0)
         preview.rates = null
-        // compute total respecting user's role (use stored role or editing object as fallback)
-        const roleSource = clientRole || editing.user_role || editing.role || ''
+        // compute total respecting the PRESTATAIRE's role (owner of the prestation),
+        // and not the connected viewer's role (admin/moderator).
+        const roleSource = professionRoleOrNull(editing.user_role) || professionRoleOrNull(editing.role) || professionRoleOrNull(clientRole) || ''
         const roleLowSource = (roleSource || '').toLowerCase()
-        const isMedSource = roleLowSource.includes('med') || roleLowSource.includes('médec') || roleLowSource.includes('doctor') || roleLowSource.includes('doc')
-        const isInfiSource = roleLowSource.includes('infi') || roleLowSource.includes('infir') || roleLowSource.includes('infirm') || roleLowSource.includes('nurs')
+        const isMedSource = roleLowSource.includes('med')
+        const isInfiSource = roleLowSource.includes('infi')
+        preview.isMed = isMedSource
+        preview.isInfi = isInfiSource
         if (isMedSource) {
           preview.estimated_total = Math.round(((preview.estimated_med + Number(preview.expense_amount || 0) + Number(editing.travel_allowance || 0)) + Number.EPSILON) * 100) / 100
         } else if (isInfiSource) {
@@ -668,6 +797,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         } else {
           preview.estimated_total = Math.round(((preview.estimated_infi + preview.estimated_med + Number(preview.expense_amount || 0) + Number(editing.travel_allowance || 0)) + Number.EPSILON) * 100) / 100
         }
+        enrichConfirmBreakdown(preview)
         setConfirmPreview(preview)
         setConfirmOpen(true)
         return
@@ -683,15 +813,17 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
           overtime_hours: preview.overtime_hours,
           hours_actual: preview.hours_actual,
           pay_type: editing.pay_type,
+          activity_id: editing.activity_id || editing.originalActivityId || null,
           analytic_id: editing.analytic_id || null,
           analytic_code: editing.analytic_code || null,
           analytic_name: editing.analytic_name || null,
           ebrigade_activity_code: editing.ebrigade_activity_code || editing.activityCode || null,
           ebrigade_activity_name: editing.ebrigade_activity_name || null,
           travel_allowance: editing.travel_allowance || 0,
-          // Do not send the literal 'user' role — let server resolve by email when role is non-canonical
-          user_role: (clientRole && clientRole !== 'user') ? clientRole : (editing.user_role || null),
-          user_email: (typeof window !== 'undefined' ? localStorage.getItem('email') : null) || editing.user_email || editing.email || null,
+          // N'envoyer qu'un rôle profession (MED/INFI). Sinon (admin, moderator, user…)
+          // laisser le serveur résoudre via l'email du prestataire.
+          user_role: professionRoleOrNull(editing.user_role) || professionRoleOrNull(clientRole) || null,
+          user_email: prestataireEmail(editing),
           expense_amount: preview.expense_amount || 0
         }
         console.log('ESTIMATE PAYLOAD SENT:', estimatePayload)
@@ -704,26 +836,24 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
           preview.estimated_infi = data.estimated_infi
           preview.estimated_med = data.estimated_med
           preview.rates = data.rates
-          
-          // Calculate detailed breakdown by garde vs sortie
-          const rateData = data.rates.detailed || {}
-          preview.garde_amount_infi = Math.round(((Number(preview.garde_hours || 0) * Number(rateData.garde_infi || 0)) + Number.EPSILON) * 100) / 100
-          preview.garde_amount_med = Math.round(((Number(preview.garde_hours || 0) * Number(rateData.garde_med || 0)) + Number.EPSILON) * 100) / 100
-          preview.sortie_amount_infi = Math.round(((Number(preview.sortie_hours || 0) * Number(rateData.sortie_infi || 0)) + Number.EPSILON) * 100) / 100
-          preview.sortie_amount_med = Math.round(((Number(preview.sortie_hours || 0) * Number(rateData.sortie_med || 0)) + Number.EPSILON) * 100) / 100
-          const otAmount = Math.round(((Number(preview.overtime_hours || 0) * Number(rateData.garde_infi || 0)) + Number.EPSILON) * 100) / 100
-          preview.overtime_amount_infi = otAmount
-          preview.overtime_amount_med = Math.round(((Number(preview.overtime_hours || 0) * Number(rateData.garde_med || 0)) + Number.EPSILON) * 100) / 100
-          
+
           // Update editing with estimated totals (for display in Montants section)
           setEditing({...editing, remuneration_infi: data.estimated_infi, remuneration_med: data.estimated_med})
-          
-          // Prefer computing total from current user's role to match displayed breakdown
-          const roleSourceLocal = role || (typeof window !== 'undefined' ? localStorage.getItem('role') : null) || editing.user_role || editing.role || ''
-          const roleLowLocal = (roleSourceLocal || '').toLowerCase()
-          console.debug('estimate response', { roleSourceLocal, respData: data })
-          const isMedLocal = roleLowLocal.includes('med') || roleLowLocal.includes('médec') || roleLowLocal.includes('doctor') || roleLowLocal.includes('doc')
-          const isInfiLocal = roleLowLocal.includes('infi') || roleLowLocal.includes('infir') || roleLowLocal.includes('infirm') || roleLowLocal.includes('nurs')
+
+          // Rôle résolu par le SERVEUR (via l'email du prestataire) = source de vérité.
+          // On garde une résolution locale seulement en repli si le serveur n'a rien renvoyé.
+          preview.isMed = data.isMed
+          preview.isInfi = data.isInfi
+          preview.resolved_role = data.resolved_role || null
+          let isMedLocal = data.isMed === true
+          let isInfiLocal = data.isInfi === true
+          if (data.isMed === undefined && data.isInfi === undefined) {
+            const roleSourceLocal = professionRoleOrNull(editing.user_role) || professionRoleOrNull(role) || ''
+            const roleLowLocal = (roleSourceLocal || '').toLowerCase()
+            isMedLocal = roleLowLocal.includes('med')
+            isInfiLocal = roleLowLocal.includes('infi')
+          }
+          console.debug('estimate response', { serverIsMed: data.isMed, serverIsInfi: data.isInfi, respData: data })
           if (isMedLocal) {
             preview.estimated_total = Math.round(((Number(preview.estimated_med || 0) + Number(preview.expense_amount || 0) + Number(editing.travel_allowance || 0)) + Number.EPSILON) * 100) / 100
           } else if (isInfiLocal) {
@@ -731,6 +861,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
           } else {
             preview.estimated_total = data.estimated_total
           }
+          enrichConfirmBreakdown(preview)
           setConfirmPreview(preview)
           setConfirmOpen(true)
           return
@@ -767,6 +898,9 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
       preview.estimated_med = Math.round((estMed + Number.EPSILON) * 100) / 100
       preview.rates = { infi: R_INF, med: R_MED, overtime_multiplier: OT_MULT }
       preview.estimated_total = Math.round(((estInfi + estMed + Number(preview.expense_amount || 0)) + Number.EPSILON) * 100) / 100
+      preview.isMed = isMed
+      preview.isInfi = isInfi
+      enrichConfirmBreakdown(preview)
       setConfirmPreview(preview)
       setConfirmOpen(true)
       return
@@ -812,19 +946,21 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         remuneration_med: effective.remuneration_med
       })
       
-      // Serialize expenses array → expenses_json + compute expense_amount total
+      // Serialize expenses once in expenses_json (avoid sending the array + duplicates)
       const expensesArr = (effective.expenses || []).filter(e => Number(e.amount || 0) > 0)
       if (expensesArr.length > 0) {
         effective.expenses_json = JSON.stringify(expensesArr)
         effective.expense_amount = expensesArr.reduce((s, e) => s + Number(e.amount || 0), 0)
         effective.expense_comment = expensesArr.map(e => e.comment).filter(Boolean).join('; ')
-        effective.proof_image = expensesArr[0].proof_image || null
+        // Derived server-side from expenses_json — omit to keep payload smaller
+        delete effective.proof_image
       } else {
         effective.expenses_json = JSON.stringify([])
         effective.expense_amount = null
         effective.expense_comment = null
         effective.proof_image = null
       }
+      delete effective.expenses
 
       // Always set status to "En attente d'approbation" for non-admin/moderator users
       if ((!role || (role !== 'admin' && role !== 'moderator')) && !['Facturé', 'Payé', 'Envoyé à la facturation'].includes(editing.status)) {
@@ -836,10 +972,17 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         delete effective.remuneration_med
       }
       
-      // For Garde activities: auto-calculate garde_hours from total duration - sortie_hours
+      // For Garde activities: same logic as encodage manuel (excédent sortie → heures sup)
       const effectiveDurationForSave = resolveEbrigadeDurationHours(effective)
       if (payLower.includes('garde') && effectiveDurationForSave && effective.sortie_hours !== null && effective.sortie_hours !== undefined) {
-        effective.garde_hours = effectiveDurationForSave - effective.sortie_hours
+        const split = splitGardeSortieHours(effectiveDurationForSave, effective.sortie_hours)
+        if (split) {
+          effective.garde_hours = split.garde_hours
+          effective.sortie_hours = split.sortie_hours
+          effective.overtime_hours = split.overtime_hours > 0
+            ? split.overtime_hours
+            : (effective.overtime_hours || 0)
+        }
       }
 
       // Ensure eBrigade data is included in the save
@@ -888,15 +1031,40 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
       }
       
       if (!r.ok) {
+        if (r.status === 413) {
+          throw new Error('Fichiers trop volumineux (erreur 413). Réduisez la taille des justificatifs (photo plus légère ou PDF < 4 Mo) puis réessayez.')
+        }
         try {
           const errData = await r.json()
           console.error('[saveEdit] API error response:', errData)
           if (r.status === 403 && errData.code === 'DEADLINE_EXCEEDED') {
-            throw new Error(`⏰ ${errData.error}\n\n${errData.detail}`)
+            setDeadlineModal({
+              title: errData.error || 'Délai dépassé',
+              detail: errData.detail || '',
+              date: editing?.date || '',
+              activity: editing?.ebrigade_activity_name || editing?.activity || editing?.analytic_name || '',
+            })
+            return
+          }
+          if (r.status === 409 && errData.existing_id && isNewPrestation) {
+            r = await fetch(`/api/admin/prestations/${errData.existing_id}`, {
+              method: 'PATCH',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({ ...effective, id: errData.existing_id })
+            })
+            if (r.ok) {
+              window.location.reload()
+              return
+            }
+            const retryErr = await r.json().catch(() => ({}))
+            throw new Error(`Erreur ${r.status}: ${retryErr.error || 'Échec enregistrement'}`)
+          }
+          if (r.status === 401 || r.status === 403) {
+            throw new Error(errData.message || errData.error || 'Session expirée. Rechargez la page, vous serez reconnecté automatiquement si nécessaire.')
           }
           throw new Error(`Erreur ${r.status}: ${errData.error || 'Échec enregistrement'}`)
         } catch(parseErr) {
-          if (parseErr.message && parseErr.message.startsWith('⏰')) throw parseErr
+          if (parseErr.message && (parseErr.message.startsWith('Erreur') || parseErr.message.includes('Session'))) throw parseErr
           console.error('[saveEdit] Could not parse error response:', parseErr)
           throw new Error(`Erreur ${r.status}: Échec enregistrement`)
         }
@@ -920,24 +1088,36 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
     async function doEstimate(){
       if (!editing) return
       try{
-        // For Garde type: auto-calc garde_hours = ebrigade_duration - sortie_hours
+        // For Garde type: same split as encodage manuel
         let liveGardeH = editing.garde_hours || 0
+        let liveSortieH = editing.sortie_hours || 0
+        let liveOvertimeH = editing.overtime_hours || 0
         const effectiveDurationForEstimate = resolveEbrigadeDurationHours(editing)
         if (editingIsGarde && effectiveDurationForEstimate != null &&
             editing.sortie_hours !== null && editing.sortie_hours !== undefined) {
-          liveGardeH = effectiveDurationForEstimate - editing.sortie_hours
+          const split = splitGardeSortieHours(effectiveDurationForEstimate, editing.sortie_hours)
+          if (split) {
+            liveGardeH = split.garde_hours
+            liveSortieH = split.sortie_hours
+            liveOvertimeH = split.overtime_hours > 0 ? split.overtime_hours : (editing.overtime_hours || 0)
+          }
         }
         const body = {
           garde_hours: liveGardeH,
-          sortie_hours: editing.sortie_hours || 0,
-          overtime_hours: editing.overtime_hours || 0,
+          sortie_hours: liveSortieH,
+          overtime_hours: liveOvertimeH,
           hours_actual: editing.hours_actual || 0,
-          pay_type: editing.pay_type || '',
+          ebrigade_duration_hours: effectiveDurationForEstimate,
+          ebrigade_start_time: editing.ebrigade_start_time || null,
+          ebrigade_end_time: editing.ebrigade_end_time || null,
+          pay_type: editing.pay_type || editing.ebrigade_activity_type || '',
+          activity_id: editing.activity_id || editing.originalActivityId || null,
           analytic_id: editing.analytic_id || null,
-          analytic_name: editing.analytic_name || null,
+          analytic_code: editing.analytic_code || editing.ebrigade_activity_code || null,
+          analytic_name: editing.ebrigade_activity_name || editing.analytic_name || null,
           travel_allowance: editing.travel_allowance || 0,
-          user_role: (clientRole && clientRole !== 'user') ? clientRole : (editing.user_role || null),
-          user_email: (typeof window !== 'undefined' ? localStorage.getItem('email') : null) || editing.user_email || editing.email || null,
+          user_role: professionRoleOrNull(editing.user_role) || professionRoleOrNull(clientRole) || null,
+          user_email: prestataireEmail(editing),
           expense_amount: (editing.expenses||[]).reduce((s,e)=>s+Number(e.amount||0),0)
         }
         const r = await fetch('/api/prestations/estimate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) })
@@ -959,29 +1139,19 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
 
   return (
     <div>
-      <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:12}}>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>Du
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={e=>setDateFrom(e.target.value)}
-            {...(role !== 'admin' && role !== 'moderateur' ? {
-              min: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() - 1, 1).toISOString().split('T')[0] })(),
-              max: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().split('T')[0] })()
-            } : {})}
-          />
-        </label>
-        <label style={{display:'flex',alignItems:'center',gap:6}}>Au
-          <input
-            type="date"
-            value={dateTo}
-            onChange={e=>setDateTo(e.target.value)}
-            {...(role !== 'admin' && role !== 'moderateur' ? {
-              min: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() - 1, 1).toISOString().split('T')[0] })(),
-              max: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().split('T')[0] })()
-            } : {})}
-          />
-        </label>
+      <div className="prestations-filters" style={{display:'flex',gap:12,alignItems:'center',marginBottom:12,flexWrap:'wrap'}}>
+        <NativeDateRangeField
+          from={dateFrom}
+          to={dateTo}
+          onChange={({ from, to }) => {
+            setDateFrom(from || '')
+            setDateTo(to || '')
+          }}
+          {...(role !== 'admin' && role !== 'moderateur' && role !== 'moderator' ? {
+            min: (() => { const d = new Date(); return toLocalISODate(new Date(d.getFullYear(), d.getMonth() - 1, 1)) })(),
+            max: (() => { const d = new Date(); return toLocalISODate(new Date(d.getFullYear(), d.getMonth() + 2, 0)) })()
+          } : {})}
+        />
         <label style={{display:'flex',alignItems:'center',gap:6}}>Statut
           <select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} style={{padding:6,borderRadius:6,border:'1px solid #d1d5db'}}>
             <option value="">Tous</option>
@@ -1001,13 +1171,13 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
         {filtered.length === 0 ? (
           <div className="small-muted">Aucune prestation trouvée.</div>
         ) : (
-          <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill, minmax(300px, 1fr))',gap:12}}>
+          <div className="prestations-cards-grid" style={{display:'grid',gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',gap:12}}>
             {filtered.map((p) => (
               <div
                 key={p.id}
                 onClick={() => (role !== 'admin' && p.status === "En attente d'envoie") ? null : openEdit(p)}
                 style={{
-                  background:'#fff',
+                  background:'var(--card)',
                   border:'2px solid #e5e7eb',
                   borderRadius:12,
                   padding:16,
@@ -1036,9 +1206,15 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 <div style={{display:'flex',justifyContent:'space-between',alignItems:'start'}}>
                   <div>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600}}>DATE</div>
-                    <div style={{fontSize:18,fontWeight:700,color:'#1f2937'}}>
-                      {p.date ? new Date(p.date).toLocaleDateString('fr-FR', {month:'short', day:'numeric'}) : '—'}
+                    <div style={{fontSize:18,fontWeight:700,color:'var(--text)'}}>
+                      {p.date ? new Date(dateKey(p.date) + 'T12:00:00').toLocaleDateString('fr-FR', {month:'short', day:'numeric'}) : '—'}
                     </div>
+                    {(p.startTime || p.ebrigade_start_time) && (
+                      <div style={{fontSize:12,color:'#6b7280',marginTop:2}}>
+                        {slotStart(p.startTime || p.ebrigade_start_time)}
+                        {(p.endTime || p.ebrigade_end_time) ? ` → ${slotStart(p.endTime || p.ebrigade_end_time)}` : ''}
+                      </div>
+                    )}
                   </div>
                   <div style={{textAlign:'right'}}>
                     <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:4}}>STATUT</div>
@@ -1049,7 +1225,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 {/* Type et Analytique */}
                 <div>
                   <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:4}}>TYPE</div>
-                  <div style={{fontSize:14,fontWeight:600,color:'#1f2937'}}>{p.pay_type || '—'}</div>
+                  <div style={{fontSize:14,fontWeight:600,color:'var(--text)'}}>{p.pay_type || '—'}</div>
                 </div>
 
                 <div>
@@ -1064,10 +1240,10 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                   <div style={{padding:12,background:'#eff6ff',borderRadius:8,border:'1px solid #bfdbfe'}}>
                     <div style={{fontSize:11,color:'#0366d6',fontWeight:600,marginBottom:6}}>📋 DONNÉES SAISIES</div>
                     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,fontSize:12}}>
-                      {p.hours_actual != null && <div><div style={{color:'#6b7280'}}>Heures réelles</div><div style={{fontWeight:600,color:'#1f2937'}}>{p.hours_actual}h</div></div>}
-                      {p.garde_hours != null && <div><div style={{color:'#6b7280'}}>Heures garde</div><div style={{fontWeight:600,color:'#1f2937'}}>{p.garde_hours}h</div></div>}
-                      {p.sortie_hours != null && <div><div style={{color:'#6b7280'}}>Heures sortie</div><div style={{fontWeight:600,color:'#1f2937'}}>{p.sortie_hours}h</div></div>}
-                      {p.overtime_hours != null && <div><div style={{color:'#6b7280'}}>Heures supp</div><div style={{fontWeight:600,color:'#1f2937'}}>{p.overtime_hours}h</div></div>}
+                      {p.hours_actual != null && <div><div style={{color:'#6b7280'}}>Heures réelles</div><div style={{fontWeight:600,color:'var(--text)'}}>{p.hours_actual}h</div></div>}
+                      {p.garde_hours != null && <div><div style={{color:'#6b7280'}}>Heures garde</div><div style={{fontWeight:600,color:'var(--text)'}}>{p.garde_hours}h</div></div>}
+                      {p.sortie_hours != null && <div><div style={{color:'#6b7280'}}>Heures sortie</div><div style={{fontWeight:600,color:'var(--text)'}}>{p.sortie_hours}h</div></div>}
+                      {Number(p.overtime_hours) > 0 && <div><div style={{color:'#6b7280'}}>Heures supp</div><div style={{fontWeight:600,color:'#f97316'}}>{p.overtime_hours}h</div></div>}
                     </div>
                   </div>
                 )}
@@ -1075,9 +1251,22 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 {/* Actions */}
                 <div style={{display:'flex',gap:8,marginTop:'auto'}}>
                   {p.pdf_url && (
-                    <a href={p.pdf_url} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()} style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',gap:4,padding:'8px 12px',borderRadius:6,background:'#dbeafe',color:'#0366d6',textDecoration:'none',cursor:'pointer',fontSize:13,fontWeight:600,border:'1px solid #93c5fd',transition:'all 0.2s'}} onMouseEnter={(e)=>{e.currentTarget.style.background='#bfdbfe';e.currentTarget.style.borderColor='#60a5fa'}} onMouseLeave={(e)=>{e.currentTarget.style.background='#dbeafe';e.currentTarget.style.borderColor='#93c5fd'}}>
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation()
+                        try {
+                          await openAuthenticatedUrl(p.pdf_url)
+                        } catch (err) {
+                          alert(err.message || 'Impossible d\'ouvrir le PDF')
+                        }
+                      }}
+                      style={{flex:1,display:'flex',alignItems:'center',justifyContent:'center',gap:4,padding:'8px 12px',borderRadius:6,background:'#dbeafe',color:'#0366d6',textDecoration:'none',cursor:'pointer',fontSize:13,fontWeight:600,border:'1px solid #93c5fd',transition:'all 0.2s'}}
+                      onMouseEnter={(e)=>{e.currentTarget.style.background='#bfdbfe';e.currentTarget.style.borderColor='#60a5fa'}}
+                      onMouseLeave={(e)=>{e.currentTarget.style.background='#dbeafe';e.currentTarget.style.borderColor='#93c5fd'}}
+                    >
                       <span>📄</span> PDF
-                    </a>
+                    </button>
                   )}
                   <button
                     onClick={(e)=>{ e.stopPropagation(); openEdit(p) }}
@@ -1115,10 +1304,10 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
             editingIsPermanence: editingIsPermanence,
             editingIsAPS: editingIsAPS,
           })}
-        <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
-          <div style={{width:'100%',maxWidth:800,background:'#fff',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',overflow:'auto',maxHeight:'90vh'}}>
-            <div style={{padding:24,borderBottom:'1px solid #e5e7eb'}}>
-              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'#1f2937'}}>{
+        <div className="prestation-edit-overlay" style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:1000,padding:20}}>
+          <div className="prestation-edit-panel" style={{width:'100%',maxWidth:800,background:'var(--card, #fff)',borderRadius:12,boxShadow:'0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',display:'flex',flexDirection:'column',maxHeight:'90vh',overflow:'hidden',color:'var(--text, #1f2937)'}}>
+            <div className="prestation-edit-header" style={{padding:24,borderBottom:'1px solid var(--border, #e5e7eb)',flexShrink:0}}>
+              <h3 style={{margin:0,fontSize:20,fontWeight:700,color:'var(--text, #1f2937)'}}>{
                 (() => {
                   // For new prestations (activities)
                   if (!editing.id) return `✏️ Déclarer mes heures`
@@ -1131,7 +1320,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
               }</h3>
             </div>
 
-            <div style={{padding:24}}>
+            <div className="prestation-edit-body" style={{padding:24,overflow:'auto',flex:1,WebkitOverflowScrolling:'touch'}}>
 
             {["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status) && role !== 'admin' && (
               <div style={{padding:12,background: (editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#dcfce7' : editing.status === "En attente d'approbation" ? '#ede9fe' : '#fef3c7',border:`1px solid ${(editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#86efac' : editing.status === "En attente d'approbation" ? '#c4b5fd' : '#fcd34d'}`,borderRadius:6,marginBottom:12,color: (editing.status === 'Envoyé à la facturation' || editing.status === 'Facturé' || editing.status === 'Payé') ? '#166534' : editing.status === "En attente d'approbation" ? '#5b21b6' : '#92400e',fontSize:13}}>
@@ -1144,81 +1333,105 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
               <div className="edit-grid" style={{gridTemplateColumns:'1fr',gap:16}}>
                 {console.log('[PrestationsTable] Rendering READ-ONLY view for blocked prestation. role:', role)}
                 {/* User & Document Info */}
-                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+                <div style={{padding:12,border:'1px solid var(--border, #e5e7eb)',borderRadius:8,background:'var(--surface-muted, #f9fafb)'}}>
+                  <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>UTILISATEUR</div>
-                      <div style={{fontSize:15,color:'#1f2937'}}>{editing.user_email || editing.email || '-'}</div>
+                      <div style={{fontSize:12,color:'var(--muted, #6b7280)',fontWeight:600,marginBottom:6}}>UTILISATEUR</div>
+                      <div style={{fontSize:15,color:'var(--text, #1f2937)'}}>{editing.user_email || editing.email || '-'}</div>
                     </div>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>DATE</div>
-                      <div style={{fontSize:15,color:'#1f2937'}}>{editing.date || '-'}</div>
+                      <div style={{fontSize:12,color:'var(--muted, #6b7280)',fontWeight:600,marginBottom:6}}>DATE</div>
+                      <div style={{fontSize:15,color:'var(--text, #1f2937)'}}>{editing.date || '-'}</div>
                     </div>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>TYPE</div>
-                      <div style={{fontSize:15,color:'#1f2937'}}>{editing.pay_type || '-'}</div>
+                      <div style={{fontSize:12,color:'var(--muted, #6b7280)',fontWeight:600,marginBottom:6}}>TYPE</div>
+                      <div style={{fontSize:15,color:'var(--text, #1f2937)'}}>{editing.pay_type || '-'}</div>
                     </div>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>ANALYTIQUE</div>
-                      <div style={{fontSize:15,color:'#1f2937'}}>{editing.analytic_name || editing.analytic_code || '-'}</div>
+                      <div style={{fontSize:12,color:'var(--muted, #6b7280)',fontWeight:600,marginBottom:6}}>ANALYTIQUE</div>
+                      <div style={{fontSize:15,color:'var(--text, #1f2937)'}}>{editing.analytic_name || editing.analytic_code || '-'}</div>
                     </div>
                     <div>
-                      <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>STATUT</div>
+                      <div style={{fontSize:12,color:'var(--muted, #6b7280)',fontWeight:600,marginBottom:6}}>STATUT</div>
                       <div style={{fontSize:15,fontWeight:600,color:'#f59e0b'}}>{editing.status || '-'}</div>
                     </div>
                   </div>
                 </div>
 
                 {/* Section Heures */}
-                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                  <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#1f2937'}}>📊 Heures de travail</div>
-                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+                <div style={{padding:12,border:'1px solid var(--border, #e5e7eb)',borderRadius:8,background:'var(--surface-muted, #f9fafb)'}}>
+                  <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'var(--text, #1f2937)'}}>📊 Heures de travail</div>
+                  <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                     {editing.hours_actual !== null && editing.hours_actual !== undefined && (
                       <div>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES RÉELLES</div>
-                        <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{editing.hours_actual}</div>
+                        <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{editing.hours_actual}</div>
                       </div>
                     )}
                     {editing.garde_hours !== null && editing.garde_hours !== undefined && (
                       <div>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES GARDE</div>
-                        <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{editing.garde_hours}</div>
+                        <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{editing.garde_hours}</div>
                       </div>
                     )}
                     {editing.sortie_hours !== null && editing.sortie_hours !== undefined && (
                       <div>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES SORTIE</div>
-                        <div style={{fontSize:15,color:'#1f2937',fontWeight:500}}>{editing.sortie_hours}</div>
+                        <div style={{fontSize:15,color:'var(--text)',fontWeight:500}}>{editing.sortie_hours}</div>
+                      </div>
+                    )}
+                    {Number(editing.overtime_hours) > 0 && (
+                      <div>
+                        <div style={{fontSize:12,color:'#f97316',fontWeight:600,marginBottom:6}}>HEURES SUPPLÉMENTAIRES</div>
+                        <div style={{fontSize:15,color:'#f97316',fontWeight:600}}>{editing.overtime_hours}</div>
                       </div>
                     )}
                   </div>
                 </div>
 
                 {/* Section Montants - affiche seulement le montant du rôle de l'utilisateur */}
-                {(confirmPreview?.estimated_infi || confirmPreview?.estimated_med || editing.remuneration_infi || editing.remuneration_med) && !_editPayTypeLower.includes('rmp') && (
-                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                    <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#1f2937'}}>💶 Montants</div>
+                {(ratePreview?.estimated_infi || ratePreview?.estimated_med || confirmPreview?.estimated_infi || confirmPreview?.estimated_med || editing.remuneration_infi || editing.remuneration_med) && !_editPayTypeLower.includes('rmp') && (
+                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)'}}>
+                    <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'var(--text)'}}>💶 Montants</div>
                     {(() => {
-                      const roleLower = (clientRole || role || (typeof window !== 'undefined' ? localStorage.getItem('role') : null) || '').toLowerCase()
-                      const isMed = roleLower.includes('med') || roleLower.includes('médec') || roleLower.includes('doctor') || roleLower.includes('doc')
-                      const isInfi = roleLower.includes('infi') || roleLower.includes('infir') || roleLower.includes('infirm') || roleLower.includes('nurs')
-                      // If role is unknown show both; admin always sees both (handled by parent condition)
+                      // Priorité au recalcul (heures supp incluses), puis au récap de saisie, puis au montant stocké.
+                      const amountSource = (ratePreview?.estimated_infi != null || ratePreview?.estimated_med != null)
+                        ? ratePreview
+                        : confirmPreview
+                      let isMed, isInfi
+                      if (amountSource?.isMed !== undefined || amountSource?.isInfi !== undefined) {
+                        isMed = amountSource?.isMed === true
+                        isInfi = amountSource?.isInfi === true
+                      } else {
+                        const roleLower = (professionRoleOrNull(editing.user_role) || professionRoleOrNull(clientRole) || professionRoleOrNull(role) || '').toLowerCase()
+                        isMed = roleLower.includes('med')
+                        isInfi = roleLower.includes('infi')
+                      }
                       const showInfi = isInfi || (!isInfi && !isMed)
                       const showMed  = isMed  || (!isInfi && !isMed)
-                      const infiVal = confirmPreview?.estimated_infi ?? editing.remuneration_infi
-                      const medVal  = confirmPreview?.estimated_med  ?? editing.remuneration_med
+                      const infiVal = amountSource?.estimated_infi ?? editing.remuneration_infi
+                      const medVal  = amountSource?.estimated_med  ?? editing.remuneration_med
+                      const otInfi = Number(amountSource?.overtime_amount_infi || 0)
+                      const otMed = Number(amountSource?.overtime_amount_med || 0)
+                      const otHours = Number(editing.overtime_hours || 0)
                       return (
                         <div style={{display:'grid',gridTemplateColumns:'1fr',gap:12}}>
                           {showInfi && infiVal != null && (
                             <div>
                               <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>MONTANT INFIRMIER</div>
                               <div style={{fontSize:15,fontWeight:600,color:'#10b981'}}>{infiVal} €</div>
+                              {otHours > 0 && otInfi > 0 && (
+                                <div style={{fontSize:12,color:'#c2410c',marginTop:4}}>dont {otHours} h supp. : {otInfi} €</div>
+                              )}
                             </div>
                           )}
                           {showMed && medVal != null && (
                             <div>
                               <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>MONTANT MÉDECIN</div>
                               <div style={{fontSize:15,fontWeight:600,color:'#10b981'}}>{medVal} €</div>
+                              {otHours > 0 && otMed > 0 && (
+                                <div style={{fontSize:12,color:'#c2410c',marginTop:4}}>dont {otHours} h supp. : {otMed} €</div>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1229,9 +1442,9 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
 
                 {/* Section Commentaires */}
                 {editing.comments && (
-                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                    <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'#1f2937'}}>💬 Commentaires</div>
-                    <div style={{whiteSpace:'pre-wrap',fontSize:14,color:'#374151',lineHeight:'1.5'}}>{editing.comments}</div>
+                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)'}}>
+                    <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'var(--text)'}}>💬 Commentaires</div>
+                    <div style={{whiteSpace:'pre-wrap',fontSize:14,color:'var(--text-secondary)',lineHeight:'1.5'}}>{editing.comments}</div>
                   </div>
                 )}
 
@@ -1244,7 +1457,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                       : []
                   if (viewExpenses.length === 0) return null
                   return (
-                    <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'#fffbeb'}}>
+                    <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'var(--thead-bg)'}}>
                       <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#92400e'}}>🧾 Notes de frais</div>
                       {viewExpenses.map((exp, idx) => (
                         <div key={idx} style={{marginBottom:10,paddingBottom:10,borderBottom: idx<viewExpenses.length-1?'1px dashed #fcd34d':'none'}}>
@@ -1287,12 +1500,12 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
               <div className="edit-grid" style={{gridTemplateColumns:'1fr',gap:16}}>
                 {console.log('[PrestationsTable] Rendering EDITABLE view. role:', role, 'isActivity:', editing.isActivity)}
                 {/* Section Heures */}
-                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                  <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#1f2937'}}>📊 Heures de travail</div>
+                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)'}}>
+                  <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'var(--text)'}}>📊 Heures de travail</div>
                   
                   {/* For Garde activities: show eBrigade calculated hours and user inputs */}
                   {editingIsGarde && (
-                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+                    <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                       {/* Read-only: Total hours from eBrigade - only if available */}
                       {resolveEbrigadeDurationHours(editing) && (
                         <div style={{padding:10,background:'#eff6ff',borderRadius:6,border:'1px solid #bfdbfe'}}>
@@ -1305,37 +1518,56 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                       {/* User inputs for sortie hours - always show for garde */}
                       <label style={{display:'flex',flexDirection:'column'}}>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES SORTIE</div>
-                        <input type="number" value={editing.sortie_hours ?? ''} onChange={e=>{ setEditing({...editing, sortie_hours: e.target.value ? Number(e.target.value) : null}); }} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
-                        <div style={{fontSize:11,color:'#10b981',marginTop:6,fontWeight:600}}>💰 {ratePreview && ratePreview.rates && ratePreview.rates.detailed ? (ratePreview.rates.detailed.sortie_infi ? ratePreview.rates.detailed.sortie_infi+' €/h (infi) • '+ratePreview.rates.detailed.sortie_med+' €/h (med)' : ratePreview.rates.infi+' €/h • '+ratePreview.rates.med+' €/h') : '—'}</div>
+                        <input className="prestation-edit-input" type="number" inputMode="decimal" value={editing.sortie_hours ?? ''} onChange={e=>{ setEditing({...editing, sortie_hours: e.target.value ? Number(e.target.value) : null}); }} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
+                        <div style={{fontSize:11,color:'#10b981',marginTop:6,fontWeight:600,lineHeight:1.4,wordBreak:'break-word'}}>💰 {ratePreview && ratePreview.rates && ratePreview.rates.detailed ? (ratePreview.rates.detailed.sortie_infi ? ratePreview.rates.detailed.sortie_infi+' €/h (infi) • '+ratePreview.rates.detailed.sortie_med+' €/h (med)' : ratePreview.rates.infi+' €/h • '+ratePreview.rates.med+' €/h') : '—'}</div>
                       </label>
                       
-                      {/* Auto-calculated garde hours - shows if we have ebrigade_duration_hours */}
-                      {resolveEbrigadeDurationHours(editing) && editing.sortie_hours !== null && editing.sortie_hours !== undefined && (
-                        <div style={{padding:10,background:'#f0fdf4',borderRadius:6,border:'1px solid #bbf7d0'}}>
-                          <div style={{fontSize:12,color:'#15803d',fontWeight:600,marginBottom:6}}>🧮 HEURES GARDE (Calculées)</div>
-                          <div style={{fontSize:16,fontWeight:700,color:'#15803d'}}>{(resolveEbrigadeDurationHours(editing) - (editing.sortie_hours || 0)).toFixed(2)}h</div>
-                          <div style={{fontSize:11,color:'#15803d',marginTop:4}}>= {resolveEbrigadeDurationHours(editing)}h (total) − {editing.sortie_hours}h (sortie)</div>
-                        </div>
-                      )}
+                      {/* Auto-calculated garde / heures sup — même logique que l'encodage manuel */}
+                      {resolveEbrigadeDurationHours(editing) && editing.sortie_hours !== null && editing.sortie_hours !== undefined && (() => {
+                        const dur = resolveEbrigadeDurationHours(editing)
+                        const split = splitGardeSortieHours(dur, editing.sortie_hours)
+                        if (!split) return null
+                        if (split.overtime_hours > 0) {
+                          return (
+                            <div style={{padding:10,background:'#fff7ed',borderRadius:6,border:'1px solid #fed7aa',gridColumn:'1 / -1'}}>
+                              <div style={{fontSize:12,color:'#c2410c',fontWeight:600,marginBottom:6}}>⚠️ HEURES SUP (Auto)</div>
+                              <div style={{fontSize:13,color:'#c2410c'}}>Sortie: {split.sortie_hours.toFixed(2)}h</div>
+                              <div style={{fontSize:13,color:'#c2410c'}}>Garde: 0h</div>
+                              <div style={{fontSize:15,fontWeight:700,color:'#f97316',marginTop:4}}>Supp: +{split.overtime_hours.toFixed(2)}h</div>
+                              <div style={{fontSize:11,color:'#c2410c',marginTop:2}}>
+                                {Number(editing.sortie_hours).toFixed(2)}h saisi = {split.sortie_hours.toFixed(2)}h sortie + {split.overtime_hours.toFixed(2)}h sup
+                              </div>
+                            </div>
+                          )
+                        }
+                        return (
+                          <div style={{padding:10,background:'#f0fdf4',borderRadius:6,border:'1px solid #bbf7d0'}}>
+                            <div style={{fontSize:12,color:'#15803d',fontWeight:600,marginBottom:6}}>🧮 HEURES GARDE (Calculées)</div>
+                            <div style={{fontSize:16,fontWeight:700,color:'#15803d'}}>{split.garde_hours.toFixed(2)}h</div>
+                            <div style={{fontSize:11,color:'#15803d',marginTop:4}}>= {dur}h (total) − {split.sortie_hours}h (sortie)</div>
+                          </div>
+                        )
+                      })()}
                     </div>
                   )}
                   
                   {/* For other activity types */}
                   {!editingIsGarde && (
-                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+                    <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                       <label style={{display:'flex',flexDirection:'column'}}>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES RÉELLES</div>
-                        <input type="number" value={editing.hours_actual ?? ''} onChange={e=>setEditing({...editing, hours_actual: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
+                        <input className="prestation-edit-input" type="number" inputMode="decimal" value={editing.hours_actual ?? ''} onChange={e=>setEditing({...editing, hours_actual: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
                       </label>
                       <label style={{display:'flex',flexDirection:'column'}}>
                         <div style={{fontSize:12,color:'#f97316',fontWeight:600,marginBottom:6}}>HEURES SUPPLÉMENTAIRES</div>
-                        <input type="number" value={editing.overtime_hours ?? ''} onChange={e=>setEditing({...editing, overtime_hours: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #fed7aa',fontSize:16}} />
+                        <input className="prestation-edit-input" type="number" inputMode="decimal" value={editing.overtime_hours ?? ''} onChange={e=>setEditing({...editing, overtime_hours: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #fed7aa',fontSize:16}} />
                       </label>
-                      {/* Forfait déplacement for APS */}
-                      {editingIsAPS && (
+                      {/* Forfait déplacement (activé sur l'activité ou APS historique) */}
+                      {showTravelAllowance && (
                         <div style={{display:'flex',flexDirection:'column'}}>
                           <div style={{fontSize:12,color:'#0891b2',fontWeight:600,marginBottom:6}}>🚗 FORFAIT DÉPLACEMENT</div>
                           <select
+                            className="prestation-edit-input"
                             value={editing.travel_zone ?? ''}
                             onChange={e => {
                               const zoneValue = e.target.value
@@ -1348,7 +1580,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                               const zone = zones.find(z => z.value === zoneValue)
                               setEditing({...editing, travel_zone: zoneValue, travel_allowance: zone?.amount ?? 0})
                             }}
-                            style={{padding:'8px 10px',borderRadius:6,border:'1px solid #a5f3fc',fontSize:14,background:'#fff',color:'#1e3a8a',fontWeight:500}}
+                            style={{padding:'8px 10px',borderRadius:6,border:'1px solid #a5f3fc',fontSize:16,background:'var(--card)',color:'#1e3a8a',fontWeight:500}}
                           >
                             <option value="">— Sélectionner une zone —</option>
                             <option value="brabant_wallon">Brabant Wallon — 30 €</option>
@@ -1360,38 +1592,38 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                           )}
                         </div>
                       )}
-                      {/* If not garde and not permanence and not APS, allow optional garde_hours input */}
-                      {!editingIsPermanence && !editingIsAPS && (
+                      {/* Optional garde hours — never for simple / permanence / APS forms */}
+                      {!editingIsPermanence && !editingIsSimpleForm && (
                         <label style={{display:'flex',flexDirection:'column'}}>
                           <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>HEURES GARDE (si applicable)</div>
-                          <input type="number" value={editing.garde_hours ?? ''} onChange={e=>setEditing({...editing, garde_hours: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
+                          <input className="prestation-edit-input" type="number" inputMode="decimal" value={editing.garde_hours ?? ''} onChange={e=>setEditing({...editing, garde_hours: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} />
                         </label>
                       )}
                     </div>
                   )}
                 </div>
 
-                {/* Section Montants */}
-                { !editingIsPermanence && !editingIsGarde && !editingIsAPS && !editingIsRMP && (
-                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
-                    <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'#1f2937'}}>💶 Montants</div>
-                    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+                {/* Section Montants — masquée pour simple (calcul auto via estimate) */}
+                { !editingIsPermanence && !editingIsGarde && !editingIsSimpleForm && !editingIsRMP && (
+                  <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)'}}>
+                    <div style={{fontWeight:700,marginBottom:12,fontSize:14,color:'var(--text)'}}>💶 Montants</div>
+                    <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
                       <label style={{display:'flex',flexDirection:'column'}}>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>MONTANT INFIRMIER</div>
-                        <input type="number" step="0.01" value={editing.remuneration_infi ?? ''} onChange={e=>setEditing({...editing, remuneration_infi: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} placeholder="0.00" />
+                        <input className="prestation-edit-input" type="number" inputMode="decimal" step="0.01" value={editing.remuneration_infi ?? ''} onChange={e=>setEditing({...editing, remuneration_infi: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} placeholder="0.00" />
                       </label>
                       <label style={{display:'flex',flexDirection:'column'}}>
                         <div style={{fontSize:12,color:'#6b7280',fontWeight:600,marginBottom:6}}>MONTANT MÉDECIN</div>
-                        <input type="number" step="0.01" value={editing.remuneration_med ?? ''} onChange={e=>setEditing({...editing, remuneration_med: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} placeholder="0.00" />
+                        <input className="prestation-edit-input" type="number" inputMode="decimal" step="0.01" value={editing.remuneration_med ?? ''} onChange={e=>setEditing({...editing, remuneration_med: e.target.value ? Number(e.target.value) : null})} style={{padding:'8px 10px',borderRadius:6,border:'1px solid #d1d5db',fontSize:16}} placeholder="0.00" />
                       </label>
                     </div>
                   </div>
                 )}
 
                 {/* Section Commentaires */}
-                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'#f9fafb'}}>
+                <div style={{padding:12,border:'1px solid #e5e7eb',borderRadius:8,background:'var(--row-alt)'}}>
                   <label style={{display:'flex',flexDirection:'column'}}>
-                    <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'#1f2937'}}>💬 Commentaires</div>
+                    <div style={{fontWeight:700,marginBottom:8,fontSize:14,color:'var(--text)'}}>💬 Commentaires</div>
                     <textarea
                       value={editing.comments || ''}
                       onChange={e=>setEditing({...editing, comments: e.target.value})}
@@ -1402,13 +1634,14 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 </div>
 
                 {/* Section Notes de frais (multiple) */}
-                <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'#fffbeb'}}>
-                  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}}>
+                <div style={{padding:12,border:'1px solid #f59e0b',borderRadius:8,background:'var(--thead-bg)'}}>
+                  <div className="prestation-edit-expense-head" style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,gap:10,flexWrap:'wrap'}}>
                     <div style={{fontWeight:700,fontSize:14,color:'#92400e'}}>🧾 Notes de frais (si applicable)</div>
                     <button
                       type="button"
+                      className="prestation-edit-touch-btn"
                       onClick={()=>setEditing({...editing, expenses: [...(editing.expenses||[]), {amount:'', comment:'', proof_image:null}]})}
-                      style={{padding:'5px 12px',background:'#f59e0b',color:'#fff',border:'none',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:13}}
+                      style={{padding:'10px 14px',background:'#f59e0b',color:'#fff',border:'none',borderRadius:8,cursor:'pointer',fontWeight:600,fontSize:14,minHeight:44}}
                     >+ Ajouter une note</button>
                   </div>
 
@@ -1417,60 +1650,63 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                   )}
 
                   {(editing.expenses||[]).map((exp, idx) => (
-                    <div key={idx} style={{padding:10,background:'#fff',borderRadius:6,border:'1px solid #fcd34d',marginBottom:10,position:'relative'}}>
-                      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}}>
+                    <div key={idx} style={{padding:10,background:'var(--card)',borderRadius:6,border:'1px solid #fcd34d',marginBottom:10,position:'relative'}}>
+                      <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8,gap:8}}>
                         <div style={{fontSize:12,fontWeight:700,color:'#92400e'}}>Note #{idx+1}</div>
                         <button
                           type="button"
+                          className="prestation-edit-touch-btn"
                           onClick={()=>{
                             const next = (editing.expenses||[]).filter((_,i)=>i!==idx)
                             setEditing({...editing, expenses: next})
                           }}
-                          style={{padding:'3px 8px',background:'#fee2e2',color:'#991b1b',border:'1px solid #fca5a5',borderRadius:4,cursor:'pointer',fontSize:12,fontWeight:600}}
+                          style={{padding:'8px 12px',background:'#fee2e2',color:'#991b1b',border:'1px solid #fca5a5',borderRadius:6,cursor:'pointer',fontSize:13,fontWeight:600,minHeight:40}}
                         >✕ Supprimer</button>
                       </div>
-                      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:8}}>
+                      <div className="prestation-edit-fields" style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:8}}>
                         <label style={{display:'flex',flexDirection:'column'}}>
                           <div style={{fontSize:12,color:'#92400e',fontWeight:600,marginBottom:4}}>MONTANT (€)</div>
                           <input
-                            type="number" step="0.01"
+                            className="prestation-edit-input"
+                            type="number" step="0.01" inputMode="decimal"
                             value={exp.amount ?? ''}
                             onChange={e=>{
                               const next = (editing.expenses||[]).map((x,i)=>i===idx?{...x,amount:e.target.value?Number(e.target.value):''}:x)
                               setEditing({...editing, expenses: next})
                             }}
-                            style={{padding:'7px 9px',borderRadius:6,border:'1px solid #fcd34d',fontSize:16}}
+                            style={{padding:'8px 10px',borderRadius:6,border:'1px solid #fcd34d',fontSize:16}}
                             placeholder="0.00"
                           />
                         </label>
                         <label style={{display:'flex',flexDirection:'column'}}>
                           <div style={{fontSize:12,color:'#92400e',fontWeight:600,marginBottom:4}}>RAISON / COMMENTAIRE {Number(exp.amount||0)>0 && <span style={{color:'#dc2626'}}>*</span>}</div>
                           <input
+                            className="prestation-edit-input"
                             value={exp.comment||''}
                             onChange={e=>{
                               const next = (editing.expenses||[]).map((x,i)=>i===idx?{...x,comment:e.target.value}:x)
                               setEditing({...editing, expenses: next})
                             }}
-                            style={{padding:'7px 9px',borderRadius:6,border: Number(exp.amount||0)>0&&!exp.comment?.trim()?'1px solid #dc2626':'1px solid #fcd34d',fontSize:16}}
+                            style={{padding:'8px 10px',borderRadius:6,border: Number(exp.amount||0)>0&&!exp.comment?.trim()?'1px solid #dc2626':'1px solid #fcd34d',fontSize:16}}
                             placeholder="Ex: Transport, fournitures..."
                           />
                           {Number(exp.amount||0)>0&&!exp.comment?.trim()&&<div style={{fontSize:11,color:'#dc2626',marginTop:3}}>Obligatoire</div>}
                         </label>
                       </div>
                       <div>
-                        <div style={{fontWeight:600,marginBottom:4,fontSize:12,color:'#92400e'}}>� JUSTIFICATIF {Number(exp.amount||0)>0 && <span style={{color:'#dc2626'}}>*</span>}</div>
+                        <div style={{fontWeight:600,marginBottom:4,fontSize:12,color:'#92400e'}}>📸 JUSTIFICATIF {Number(exp.amount||0)>0 && <span style={{color:'#dc2626'}}>*</span>}</div>
                         {!exp.proof_image && (
-                          <input type="file" accept="image/*,application/pdf" style={{fontSize:14}} onChange={async (e)=>{
+                          <input type="file" accept="image/*,application/pdf" style={{fontSize:16,width:'100%'}} onChange={async (e)=>{
                             const f = e.target.files && e.target.files[0]
                             if (!f) return
-                            const data = await new Promise((res,rej)=>{
-                              const reader = new FileReader()
-                              reader.onload = ()=>res(reader.result)
-                              reader.onerror = rej
-                              reader.readAsDataURL(f)
-                            })
-                            const next = (editing.expenses||[]).map((x,i)=>i===idx?{...x,proof_image:data,proof_name:f.name}:x)
-                            setEditing({...editing, expenses: next})
+                            try {
+                              const { dataUrl, name } = await readProofAsDataUrl(f)
+                              const next = (editing.expenses||[]).map((x,i)=>i===idx?{...x,proof_image:dataUrl,proof_name:name}:x)
+                              setEditing({...editing, expenses: next})
+                            } catch (err) {
+                              alert(err.message || 'Impossible de lire le fichier')
+                              e.target.value = ''
+                            }
                           }} />
                         )}
                         {Number(exp.amount||0)>0&&!exp.proof_image&&<div style={{fontSize:11,color:'#dc2626',marginTop:3}}>Obligatoire si montant renseigné</div>}
@@ -1486,11 +1722,12 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                             )}
                             <button
                               type="button"
+                              className="prestation-edit-touch-btn"
                               onClick={()=>{
                                 const next = (editing.expenses||[]).map((x,i)=>i===idx?{...x,proof_image:null,proof_name:null}:x)
                                 setEditing({...editing, expenses: next})
                               }}
-                              style={{padding:'5px 10px',background:'#fee2e2',color:'#991b1b',borderRadius:5,border:'1px solid #fca5a5',cursor:'pointer',fontWeight:600,fontSize:12}}
+                              style={{padding:'10px 12px',background:'#fee2e2',color:'#991b1b',borderRadius:6,border:'1px solid #fca5a5',cursor:'pointer',fontWeight:600,fontSize:13,minHeight:40}}
                             >🗑️ Supprimer</button>
                           </div>
                         )}
@@ -1506,14 +1743,16 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 </div>
               </div>
             )}
+            </div>
 
-                <div style={{display:'flex',justifyContent:'flex-end',gap:8,marginTop:12}}>
+            <div className="prestation-edit-footer" style={{display:'flex',justifyContent:'flex-end',gap:8,padding:'12px 24px',borderTop:'1px solid var(--border, #e5e7eb)',flexShrink:0,background:'var(--card, #fff)',flexWrap:'wrap'}}>
               {(() => {
                 const locked = ["En attente d'envoie", "En attente d'approbation", 'Envoyé à la facturation', 'Facturé', 'Payé'].includes(editing.status)
                 return (
                   <>
                     {role === 'admin' && editing.id && (
                       <button
+                        className="prestation-edit-action"
                         onClick={async () => {
                           if (!confirm('Supprimer cette prestation ? Elle repassera au statut "À saisir" pour l\'utilisateur.')) return
                           const r = await fetch(`/api/admin/prestations/${editing.id}`, { method: 'DELETE' })
@@ -1524,21 +1763,28 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                             alert('Erreur lors de la suppression')
                           }
                         }}
-                        style={{marginRight:'auto',padding:'8px 14px',background:'#fee2e2',color:'#991b1b',border:'1px solid #fca5a5',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:13}}
+                        style={{marginRight:'auto',padding:'10px 14px',background:'#fee2e2',color:'#991b1b',border:'1px solid #fca5a5',borderRadius:8,cursor:'pointer',fontWeight:600,fontSize:14,minHeight:44}}
                       >🗑️ Supprimer</button>
                     )}
-                    <button onClick={handleCloseModal} disabled={saving}>{role === 'admin' || role === 'moderator' || locked ? 'Fermer' : 'Annuler'}</button>
-                    {(role === 'admin' || role === 'moderator') && editing.id && editing.status === "En attente d'approbation" && (
+                    <button className="prestation-edit-action" onClick={handleCloseModal} disabled={saving} style={{padding:'10px 16px',minHeight:44,borderRadius:8,fontSize:15,fontWeight:600}}>{role === 'admin' || role === 'moderator' || locked ? 'Fermer' : 'Annuler'}</button>
+                    {(role === 'admin' || role === 'moderator') && editing.id && (editing.status === "En attente d'approbation" || editing.status === "En attente d'envoie") && (
                       <button
+                        className="prestation-edit-action"
                         disabled={saving}
                         onClick={async () => {
-                          if (!confirm('Valider cette prestation ? Elle passera en "En attente d\'envoie".')) return
+                          const nextStatus = role === 'admin' || editing.status === "En attente d'envoie"
+                            ? "Envoyé à la facturation"
+                            : "En attente d'envoie"
+                          const msg = nextStatus === "Envoyé à la facturation"
+                            ? 'Valider et envoyer à la facturation ?'
+                            : 'Valider cette prestation ? Elle passera en "En attente d\'envoie".'
+                          if (!confirm(msg)) return
                           setSaving(true)
                           try {
                             const r = await fetch(`/api/admin/prestations/${editing.id}`, {
                               method: 'PATCH',
                               headers: {'Content-Type':'application/json'},
-                              body: JSON.stringify({ status: "En attente d'envoie" })
+                              body: JSON.stringify({ status: nextStatus })
                             })
                             if (!r.ok) throw new Error('Erreur validation')
                             window.location.reload()
@@ -1547,15 +1793,14 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                             setSaving(false)
                           }
                         }}
-                        style={{padding:'8px 16px',background:'#d1fae5',color:'#065f46',border:'1px solid #6ee7b7',borderRadius:6,cursor:'pointer',fontWeight:700,fontSize:13}}
+                        style={{padding:'10px 16px',background:'#d1fae5',color:'#065f46',border:'1px solid #6ee7b7',borderRadius:8,cursor:'pointer',fontWeight:700,fontSize:14,minHeight:44}}
                       >✅ Valider</button>
                     )}
-                    {role !== 'admin' && role !== 'moderator' && !locked && <button onClick={()=>saveEdit(false)} disabled={saving}>{saving ? 'Enregistrement...' : 'Enregistrer'}</button>}
-                    {role === 'admin' && <button onClick={saveEdit} disabled={saving || locked}>{locked ? 'Non modifiable' : (saving ? 'Enregistrement...' : 'Enregistrer')}</button>}
+                    {role !== 'admin' && role !== 'moderator' && !locked && <button className="prestation-edit-action prestation-edit-primary" onClick={()=>saveEdit(false)} disabled={saving} style={{padding:'10px 16px',minHeight:44,borderRadius:8,fontSize:15,fontWeight:700,background:'#0366d6',color:'#fff',border:'none'}}>{saving ? 'Enregistrement...' : 'Enregistrer'}</button>}
+                    {role === 'admin' && <button className="prestation-edit-action prestation-edit-primary" onClick={saveEdit} disabled={saving || locked} style={{padding:'10px 16px',minHeight:44,borderRadius:8,fontSize:15,fontWeight:700}}>{locked ? 'Non modifiable' : (saving ? 'Enregistrement...' : 'Enregistrer')}</button>}
                   </>
                 )
               })()}
-            </div>
             </div>
           </div>
         </div>
@@ -1566,10 +1811,10 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
       {confirmOpen && confirmPreview && (
         <div style={{position:'fixed',left:0,top:0,right:0,bottom:0,background:'rgba(0,0,0,0.6)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:2000,padding:16}}>
           <style>{`@keyframes fadeUp{from{transform:translateY(24px);opacity:0}to{transform:translateY(0);opacity:1}}`}</style>
-          <div style={{width:'100%',maxWidth:480,background:'#fff',borderRadius:16,boxShadow:'0 20px 60px rgba(0,0,0,0.3)',overflowY:'auto',maxHeight:'calc(100vh - 32px)',animation:'fadeUp 0.2s ease-out'}}>
+          <div style={{width:'100%',maxWidth:480,background:'var(--card)',borderRadius:16,boxShadow:'0 20px 60px rgba(0,0,0,0.3)',overflowY:'auto',maxHeight:'calc(100vh - 32px)',animation:'fadeUp 0.2s ease-out'}}>
             {/* Header */}
             <div style={{padding:'20px 20px 0 20px'}}>
-              <h3 style={{margin:'0 0 4px 0',fontSize:18,fontWeight:800,color:'#1f2937',textAlign:'center'}}>✅ Récapitulatif</h3>
+              <h3 style={{margin:'0 0 4px 0',fontSize:18,fontWeight:800,color:'var(--text)',textAlign:'center'}}>✅ Récapitulatif</h3>
               <p style={{margin:'0 0 16px 0',fontSize:13,color:'#6b7280',textAlign:'center'}}>Vérifiez votre saisie avant de confirmer.</p>
             </div>
 
@@ -1585,43 +1830,90 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 </div>
               </div>
 
-              {/* Detailed breakdown */}
-              {confirmPreview.garde_amount_infi !== undefined && (
-                <div style={{background:'#f0f9ff',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #bfdbfe'}}>
-                  <div style={{fontWeight:700,fontSize:13,color:'#1e40af',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Décomposition (infirmier)</div>
-                  <div style={{fontSize:14,lineHeight:'1.8'}}>
-                    {confirmPreview.garde_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Garde {confirmPreview.garde_hours}h × {confirmPreview.rates?.detailed?.garde_infi || 0}€</span><strong>{confirmPreview.garde_amount_infi || 0}€</strong></div>}
-                    {confirmPreview.sortie_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Sortie {confirmPreview.sortie_hours}h × {confirmPreview.rates?.detailed?.sortie_infi || 0}€</span><strong>{confirmPreview.sortie_amount_infi || 0}€</strong></div>}
-                    {confirmPreview.overtime_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Supp. {confirmPreview.overtime_hours}h × {confirmPreview.rates?.detailed?.garde_infi || 0}€</span><strong>{confirmPreview.overtime_amount_infi || 0}€</strong></div>}
-                  </div>
-                </div>
-              )}
-
-              {!confirmPreview.garde_amount_infi && confirmPreview.estimated_med > 0 && (
-                <div style={{background:'#fef3c7',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #fde68a'}}>
-                  <div style={{fontWeight:700,fontSize:13,color:'#92400e',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Décomposition (médecin)</div>
-                  <div style={{fontSize:14,lineHeight:'1.8'}}>
-                    {confirmPreview.garde_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Garde {confirmPreview.garde_hours}h × {confirmPreview.rates?.detailed?.garde_med || 0}€</span><strong>{confirmPreview.garde_amount_med || 0}€</strong></div>}
-                    {confirmPreview.sortie_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Sortie {confirmPreview.sortie_hours}h × {confirmPreview.rates?.detailed?.sortie_med || 0}€</span><strong>{confirmPreview.sortie_amount_med || 0}€</strong></div>}
-                    {confirmPreview.overtime_hours > 0 && <div style={{display:'flex',justifyContent:'space-between'}}><span>Supp. {confirmPreview.overtime_hours}h × {confirmPreview.rates?.detailed?.garde_med || 0}€</span><strong>{confirmPreview.overtime_amount_med || 0}€</strong></div>}
-                  </div>
-                </div>
-              )}
-
-              {/* Fallback simple */}
-              {confirmPreview.garde_amount_infi === undefined && (
-                <div style={{background:'#f9fafb',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #e5e7eb'}}>
-                  <div style={{fontWeight:700,fontSize:13,color:'#374151',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Montants estimés</div>
-                  <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
-                    {(confirmPreview.estimated_infi ?? 0) > 0 && <div style={{fontSize:14}}><span style={{color:'#6b7280'}}>Infirmier</span><br/><strong>{confirmPreview.estimated_infi} €</strong></div>}
-                    {(confirmPreview.estimated_med ?? 0) > 0 && <div style={{fontSize:14}}><span style={{color:'#6b7280'}}>Médecin</span><br/><strong>{confirmPreview.estimated_med} €</strong></div>}
-                  </div>
-                </div>
-              )}
+              {/* Detailed breakdown — only when line rates/amounts are coherent */}
+              {(() => {
+                const showInfi = Number(confirmPreview.estimated_infi || 0) > 0 && (
+                  Number(confirmPreview.garde_amount_infi || 0) > 0 ||
+                  Number(confirmPreview.sortie_amount_infi || 0) > 0 ||
+                  Number(confirmPreview.overtime_amount_infi || 0) > 0
+                )
+                const showMed = Number(confirmPreview.estimated_med || 0) > 0 && (
+                  Number(confirmPreview.garde_amount_med || 0) > 0 ||
+                  Number(confirmPreview.sortie_amount_med || 0) > 0 ||
+                  Number(confirmPreview.overtime_amount_med || 0) > 0
+                )
+                const rateGardeInfi = confirmPreview.rates?.detailed?.garde_infi || confirmPreview.rates?.infi || 0
+                const rateGardeMed = confirmPreview.rates?.detailed?.garde_med || confirmPreview.rates?.med || 0
+                const rateSortieInfi = confirmPreview.rates?.detailed?.sortie_infi || rateGardeInfi || 0
+                const rateSortieMed = confirmPreview.rates?.detailed?.sortie_med || rateGardeMed || 0
+                return (
+                  <>
+                    {showInfi && (
+                      <div style={{background:'#f0f9ff',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #bfdbfe'}}>
+                        <div style={{fontWeight:700,fontSize:13,color:'#1e40af',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Décomposition (infirmier)</div>
+                        <div style={{fontSize:14,lineHeight:'1.8'}}>
+                          {confirmPreview.garde_hours > 0 && Number(confirmPreview.garde_amount_infi || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Garde {confirmPreview.garde_hours}h × {rateGardeInfi}€</span>
+                              <strong>{confirmPreview.garde_amount_infi}€</strong>
+                            </div>
+                          )}
+                          {confirmPreview.sortie_hours > 0 && Number(confirmPreview.sortie_amount_infi || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Sortie {confirmPreview.sortie_hours}h × {rateSortieInfi}€</span>
+                              <strong>{confirmPreview.sortie_amount_infi}€</strong>
+                            </div>
+                          )}
+                          {confirmPreview.overtime_hours > 0 && Number(confirmPreview.overtime_amount_infi || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Supp. {confirmPreview.overtime_hours}h × {rateGardeInfi}€</span>
+                              <strong>{confirmPreview.overtime_amount_infi}€</strong>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {showMed && (
+                      <div style={{background:'#fef3c7',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #fde68a'}}>
+                        <div style={{fontWeight:700,fontSize:13,color:'#92400e',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Décomposition (médecin)</div>
+                        <div style={{fontSize:14,lineHeight:'1.8'}}>
+                          {confirmPreview.garde_hours > 0 && Number(confirmPreview.garde_amount_med || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Garde {confirmPreview.garde_hours}h × {rateGardeMed}€</span>
+                              <strong>{confirmPreview.garde_amount_med}€</strong>
+                            </div>
+                          )}
+                          {confirmPreview.sortie_hours > 0 && Number(confirmPreview.sortie_amount_med || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Sortie {confirmPreview.sortie_hours}h × {rateSortieMed}€</span>
+                              <strong>{confirmPreview.sortie_amount_med}€</strong>
+                            </div>
+                          )}
+                          {confirmPreview.overtime_hours > 0 && Number(confirmPreview.overtime_amount_med || 0) > 0 && (
+                            <div style={{display:'flex',justifyContent:'space-between'}}>
+                              <span>Supp. {confirmPreview.overtime_hours}h × {rateGardeMed}€</span>
+                              <strong>{confirmPreview.overtime_amount_med}€</strong>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {!showInfi && !showMed && (
+                      <div style={{background:'var(--row-alt)',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #e5e7eb'}}>
+                        <div style={{fontWeight:700,fontSize:13,color:'var(--text-secondary)',marginBottom:10,textTransform:'uppercase',letterSpacing:'0.04em'}}>Montants estimés</div>
+                        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+                          {(confirmPreview.estimated_infi ?? 0) > 0 && <div style={{fontSize:14}}><span style={{color:'#6b7280'}}>Infirmier</span><br/><strong>{confirmPreview.estimated_infi} €</strong></div>}
+                          {(confirmPreview.estimated_med ?? 0) > 0 && <div style={{fontSize:14}}><span style={{color:'#6b7280'}}>Médecin</span><br/><strong>{confirmPreview.estimated_med} €</strong></div>}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
 
               {/* Expenses */}
               {(confirmPreview.expense_amount ?? 0) > 0 && (
-                <div style={{background:'#fffbeb',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #fcd34d'}}>
+                <div style={{background:'var(--thead-bg)',borderRadius:10,padding:14,marginBottom:14,border:'1px solid #fcd34d'}}>
                   <div style={{display:'flex',justifyContent:'space-between',fontSize:14}}>
                     <span style={{color:'#92400e',fontWeight:600}}>🧾 Notes de frais</span>
                     <strong style={{color:'#b45309'}}>{confirmPreview.expense_amount} €</strong>
@@ -1641,7 +1933,7 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                 <button
                   onClick={()=>{ setConfirmOpen(false); setConfirmPreview(null); }}
                   disabled={saving}
-                  style={{padding:'14px 0',background:'#f3f4f6',color:'#374151',border:'1px solid #d1d5db',borderRadius:10,cursor:'pointer',fontWeight:700,fontSize:15}}
+                  style={{padding:'14px 0',background:'var(--row-alt)',color:'var(--text-secondary)',border:'1px solid #d1d5db',borderRadius:10,cursor:'pointer',fontWeight:700,fontSize:15}}
                 >← Modifier</button>
                 <button
                   onClick={confirmAndSave}
@@ -1649,6 +1941,47 @@ const PrestationsTable = forwardRef(function PrestationsTable({ email }, ref) {
                   style={{padding:'14px 0',background:'linear-gradient(135deg,#059669,#10b981)',color:'#fff',border:'none',borderRadius:10,cursor:'pointer',fontWeight:700,fontSize:15,boxShadow:'0 4px 12px rgba(16,185,129,0.3)'}}
                 >{saving ? '⏳ Envoi...' : '✅ Confirmer'}</button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deadlineModal && (
+        <div style={{ position: 'fixed', left: 0, top: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2100, padding: 16 }}>
+          <div style={{ width: '100%', maxWidth: 480, background:'var(--card)', borderRadius: 16, boxShadow: '0 20px 60px rgba(0,0,0,0.3)', overflow: 'hidden' }}>
+            <div style={{ padding: '24px 24px 16px' }}>
+              <h3 style={{ margin: '0 0 12px', fontSize: 20, fontWeight: 800, color: '#dc2626' }}>
+                ⏰ {deadlineModal.title}
+              </h3>
+              <p style={{ margin: 0, fontSize: 14, color:'var(--text-secondary)', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
+                {deadlineModal.detail}
+              </p>
+            </div>
+            <div style={{ padding: '0 24px 24px', display: 'grid', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    sessionStorage.setItem('support_debloage_prefill', JSON.stringify({
+                      date: deadlineModal.date || '',
+                      activity: deadlineModal.activity || '',
+                    }))
+                  } catch { /* ignore */ }
+                  setDeadlineModal(null)
+                  handleCloseModal()
+                  router.push('/support?type=debloage')
+                }}
+                style={{ padding: '14px 16px', background: 'linear-gradient(135deg,#2563eb,#1d4ed8)', color: '#fff', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 15 }}
+              >
+                📝 Demander un encodage manuel via le support
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeadlineModal(null)}
+                style={{ padding: '12px 16px', background:'var(--row-alt)', color:'var(--text-secondary)', border: '1px solid #d1d5db', borderRadius: 10, cursor: 'pointer', fontWeight: 600, fontSize: 14 }}
+              >
+                Fermer
+              </button>
             </div>
           </div>
         </div>

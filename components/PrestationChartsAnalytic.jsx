@@ -196,13 +196,13 @@ export default function PrestationChartsAnalytic() {
   const fmtH = (n) => (typeof n === 'number' ? n : 0).toFixed(1) + ' h'
   const fmtVal = (v) => metric === 'count' ? v : metric === 'hours' ? fmtH(v) : fmt(v)
 
-  const selectStyle = { padding: '7px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background: '#fff' }
+  const selectStyle = { padding: '7px 10px', borderRadius: 6, border: '1px solid #d1d5db', fontSize: 13, background:'var(--card)' }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
 
       {/* FILTERS */}
-      <div style={{ padding: 16, background: '#f9fafb', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+      <div style={{ padding: 16, background:'var(--row-alt)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#6b7280' }}>De (mois)</span>
@@ -268,10 +268,10 @@ export default function PrestationChartsAnalytic() {
               {grouped.map((analytic) => {
                 const maxVal = Math.max(...analytic.users.map(u => u[metric]), 1)
                 return (
-                  <div key={analytic.name} style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+                  <div key={analytic.name} style={{ padding: 20, background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                       <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: '#1f2937' }}>{analytic.name}</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color:'var(--text)' }}>{analytic.name}</div>
                         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
                           {analytic.users.length} prestataire(s) · total : <strong>{fmtVal(analytic.total[metric])}</strong>
                         </div>
@@ -297,10 +297,10 @@ export default function PrestationChartsAnalytic() {
                                 color: u.role === 'INFI' ? '#1d4ed8' : u.role === 'MED' ? '#92400e' : '#374151',
                                 flexShrink: 0
                               }}>{u.role || '?'}</span>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
                               <span style={{ fontSize: 12, fontWeight: 700, color: u.color, flexShrink: 0 }}>{fmtVal(u[metric])}</span>
                             </div>
-                            <div style={{ height: 10, background: '#f3f4f6', borderRadius: 5, overflow: 'hidden' }}>
+                            <div style={{ height: 10, background:'var(--row-alt)', borderRadius: 5, overflow: 'hidden' }}>
                               <div style={{
                                 height: '100%', width: pct + '%', background: u.color,
                                 borderRadius: 5, transition: 'width 0.4s ease'
@@ -329,7 +329,7 @@ export default function PrestationChartsAnalytic() {
                   '#8b5cf6', '#06b6d4', '#84cc16', '#f97316', '#ec4899'
                 ]
                 return (
-                  <div key={user.name} style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+                  <div key={user.name} style={{ padding: 20, background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -338,7 +338,7 @@ export default function PrestationChartsAnalytic() {
                             background: user.role === 'INFI' ? '#dbeafe' : user.role === 'MED' ? '#fed7aa' : '#f3f4f6',
                             color: user.role === 'INFI' ? '#1d4ed8' : user.role === 'MED' ? '#92400e' : '#374151',
                           }}>{user.role || '?'}</span>
-                          <div style={{ fontSize: 14, fontWeight: 700, color: '#1f2937' }}>{user.name}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color:'var(--text)' }}>{user.name}</div>
                         </div>
                         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
                           {analyticEntries.length} activité(s) · total : <strong>{fmtVal(user.total[metric])}</strong>
@@ -360,10 +360,10 @@ export default function PrestationChartsAnalytic() {
                         return (
                           <div key={i}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{aname}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{aname}</span>
                               <span style={{ fontSize: 12, fontWeight: 700, color: color, flexShrink: 0 }}>{fmtVal(v[metric])}</span>
                             </div>
-                            <div style={{ height: 10, background: '#f3f4f6', borderRadius: 5, overflow: 'hidden' }}>
+                            <div style={{ height: 10, background:'var(--row-alt)', borderRadius: 5, overflow: 'hidden' }}>
                               <div style={{
                                 height: '100%', width: pct + '%', background: color,
                                 borderRadius: 5, transition: 'width 0.4s ease'
@@ -388,10 +388,10 @@ export default function PrestationChartsAnalytic() {
                 const nightUsers = nightWeekendGrouped.byUser.filter(u => u.night + u.both > 0).sort((a, b) => (b.night + b.both) - (a.night + a.both))
                 const maxVal = Math.max(...nightUsers.map(u => u.night + u.both), 1)
                 return (
-                  <div style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+                  <div style={{ padding: 20, background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                       <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: '#1f2937' }}>Gardes de nuit</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color:'var(--text)' }}>Gardes de nuit</div>
                         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
                           {nightUsers.length} prestataire(s) · total : <strong>{nightWeekendGrouped.total.night + nightWeekendGrouped.total.both}</strong>
                         </div>
@@ -412,10 +412,10 @@ export default function PrestationChartsAnalytic() {
                                 background: u.role === 'INFI' ? '#dbeafe' : u.role === 'MED' ? '#fed7aa' : '#f3f4f6',
                                 color: u.role === 'INFI' ? '#1d4ed8' : u.role === 'MED' ? '#92400e' : '#374151',
                               }}>{u.role || '?'}</span>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
                               <span style={{ fontSize: 12, fontWeight: 700, color: '#8b5cf6', flexShrink: 0 }}>{val}</span>
                             </div>
-                            <div style={{ height: 10, background: '#f3f4f6', borderRadius: 5, overflow: 'hidden' }}>
+                            <div style={{ height: 10, background:'var(--row-alt)', borderRadius: 5, overflow: 'hidden' }}>
                               <div style={{ height: '100%', width: pct + '%', background: '#8b5cf6', borderRadius: 5, transition: 'width 0.4s ease' }} />
                             </div>
                           </div>
@@ -431,10 +431,10 @@ export default function PrestationChartsAnalytic() {
                 const weUsers = nightWeekendGrouped.byUser.filter(u => u.weekend + u.both > 0).sort((a, b) => (b.weekend + b.both) - (a.weekend + a.both))
                 const maxVal = Math.max(...weUsers.map(u => u.weekend + u.both), 1)
                 return (
-                  <div style={{ padding: 20, background: '#fff', borderRadius: 12, border: '1px solid #e5e7eb' }}>
+                  <div style={{ padding: 20, background:'var(--card)', borderRadius: 12, border: '1px solid #e5e7eb' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
                       <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: '#1f2937' }}>Gardes de week-end</div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color:'var(--text)' }}>Gardes de week-end</div>
                         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>
                           {weUsers.length} prestataire(s) · total : <strong>{nightWeekendGrouped.total.weekend + nightWeekendGrouped.total.both}</strong>
                         </div>
@@ -455,10 +455,10 @@ export default function PrestationChartsAnalytic() {
                                 background: u.role === 'INFI' ? '#dbeafe' : u.role === 'MED' ? '#fed7aa' : '#f3f4f6',
                                 color: u.role === 'INFI' ? '#1d4ed8' : u.role === 'MED' ? '#92400e' : '#374151',
                               }}>{u.role || '?'}</span>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#374151', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
+                              <span style={{ fontSize: 12, fontWeight: 600, color:'var(--text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.name}</span>
                               <span style={{ fontSize: 12, fontWeight: 700, color: '#f97316', flexShrink: 0 }}>{val}</span>
                             </div>
-                            <div style={{ height: 10, background: '#f3f4f6', borderRadius: 5, overflow: 'hidden' }}>
+                            <div style={{ height: 10, background:'var(--row-alt)', borderRadius: 5, overflow: 'hidden' }}>
                               <div style={{ height: '100%', width: pct + '%', background: '#f97316', borderRadius: 5, transition: 'width 0.4s ease' }} />
                             </div>
                           </div>

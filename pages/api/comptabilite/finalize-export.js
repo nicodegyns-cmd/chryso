@@ -70,11 +70,22 @@ export default async function handler(req, res) {
       : `Compilation_Factures_${dateStr}-${Date.now()}.pdf`
     fs.writeFileSync(path.join(exportsDir, compilationFilename), Buffer.from(mergedPdfBytes))
 
-    // 3. Marquer toutes les prestations comme "Facturé"
-    await pool.query(
-      `UPDATE prestations SET status = 'Facturé', updated_at = NOW() WHERE id = ANY($1)`,
+    // 3. Marquer uniquement les prestations exportées avec succès (numéro + statut billable)
+    const finalizeRes = await pool.query(
+      `UPDATE prestations
+       SET status = 'Facturé', updated_at = NOW()
+       WHERE id = ANY($1)
+         AND status IN ('Envoyé à la facturation', 'sent_to_billing')
+         AND invoice_number IS NOT NULL
+         AND BTRIM(invoice_number) != ''
+       RETURNING id`,
       [all_prestation_ids]
     )
+    const finalizedIds = (finalizeRes.rows || []).map(r => r.id)
+    const skipped = all_prestation_ids.length - finalizedIds.length
+    if (skipped > 0) {
+      console.warn(`[finalize-export] ${skipped} prestation(s) ignorée(s) — statut ou numéro invalide`)
+    }
 
     // 4. Envoyer les emails (fire-and-forget, par utilisateur)
     try {
@@ -88,7 +99,7 @@ export default async function handler(req, res) {
          LEFT JOIN analytics an ON p.analytic_id = an.id
          WHERE p.id = ANY($1) AND u.email IS NOT NULL
          ORDER BY p.user_id, p.date DESC`,
-        [all_prestation_ids]
+        [finalizedIds.length ? finalizedIds : all_prestation_ids]
       )
       for (const row of usersRes.rows) {
         sendStatusChangeEmail({

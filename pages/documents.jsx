@@ -1,17 +1,22 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/router'
 import AdminHeader from '../components/AdminHeader'
 import UserSidebar from '../components/UserSidebar'
+import AssignedDocumentsPanel from '../components/AssignedDocumentsPanel'
+import DispatcherRgpdNotice from '../components/DispatcherRgpdNotice'
+import { openAuthenticatedUrl } from '../hooks/useAuthenticatedBlobUrl'
 
 const STATUS = {
   approved: { label: 'Validé',      bg: '#dcfce7', color: '#166534', border: '#86efac', icon: '✅' },
   rejected: { label: 'Rejeté',      bg: '#fee2e2', color: '#991b1b', border: '#fca5a5', icon: '❌' },
   pending:  { label: 'En attente',  bg: '#fef9c3', color: '#854d0e', border: '#fde047', icon: '⏳' },
+  replaced: { label: 'Remplacé',    bg: '#f3f4f6', color: '#4b5563', border: '#d1d5db', icon: '🔄' },
+  encoded:  { label: 'Encodé',      bg: '#e0e7ff', color: '#3730a3', border: '#a5b4fc', icon: '📑' },
 }
 
 function docIcon(type) {
   const t = (type || '').toUpperCase()
-  if (t === 'PDF') return '📄'
+  if (t === 'PDF' || t === 'RIB') return '📄'
   if (['JPG','JPEG','PNG','WEBP','GIF'].includes(t)) return '🖼️'
   if (['DOC','DOCX'].includes(t)) return '📝'
   return '📎'
@@ -24,23 +29,36 @@ function formatSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
+function isRibDoc(doc) {
+  const t = (doc?.type || '').toUpperCase()
+  const n = (doc?.name || '').toLowerCase()
+  return t === 'RIB' || n.includes('rib')
+}
+
 export default function DocumentsPage() {
   const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
   const [documents, setDocuments] = useState([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState('tous')
+  const [email, setEmail] = useState(null)
+  const [ribUploading, setRibUploading] = useState(false)
+  const [ribError, setRibError] = useState('')
+  const [ribSuccess, setRibSuccess] = useState('')
+  const ribFileRef = useRef(null)
 
   useEffect(() => {
-    const email = typeof window !== 'undefined' ? localStorage.getItem('email') : null
-    if (!email) return
+    const e = typeof window !== 'undefined' ? localStorage.getItem('email') : null
+    if (!e) return
+    setEmail(e)
     async function checkStatus() {
       try {
-        const res = await fetch('/api/admin/users')
+        const res = await fetch('/api/user/me')
+        if (!res.ok) return
         const data = await res.json()
-        const me = (data.users || []).find(u => (u.email || '').toLowerCase() === email.toLowerCase())
+        const me = data.user
         if (!me) return
-        const mustCompleteRoles = ['INFI', 'MED', 'infirmier', 'medecin']
+        const mustCompleteRoles = ['INFI', 'MED', 'dispatcheur', 'infirmier', 'medecin']
         if (me.must_complete_profile && mustCompleteRoles.some(r => me.role?.includes(r))) router.push('/profile')
         else if (!me.is_active) router.push('/account-pending')
       } catch {}
@@ -48,24 +66,61 @@ export default function DocumentsPage() {
     checkStatus()
   }, [router])
 
+  async function loadDocuments(userEmail) {
+    const target = userEmail || email
+    if (!target) { setDocuments([]); return }
+    setLoading(true)
+    try {
+      const r = await fetch(`/api/documents?email=${encodeURIComponent(target)}`)
+      const data = r.ok ? await r.json() : {}
+      setDocuments(data.documents || [])
+    } catch { setDocuments([]) }
+    finally { setLoading(false) }
+  }
+
   useEffect(() => {
-    async function load() {
-      setLoading(true)
-      try {
-        const email = typeof window !== 'undefined' ? localStorage.getItem('email') : null
-        if (!email) { setDocuments([]); return }
-        const r = await fetch(`/api/documents?email=${encodeURIComponent(email)}`)
-        const data = r.ok ? await r.json() : {}
-        setDocuments(data.documents || [])
-      } catch { setDocuments([]) }
-      finally { setLoading(false) }
+    if (email) loadDocuments(email)
+  }, [email])
+
+  const ribDocs = documents.filter(isRibDoc)
+  const latestRib = ribDocs[0] || null
+  const latestRibStatus = latestRib?.validation_status || (latestRib ? 'pending' : 'none')
+
+  async function handleRibUpload(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const isPdf = file.type === 'application/pdf' || file.name?.toLowerCase().endsWith('.pdf')
+    if (!isPdf) { setRibError('Veuillez sélectionner un fichier PDF'); return }
+    if (file.size > 5 * 1024 * 1024) { setRibError('Le fichier ne doit pas dépasser 5 MB'); return }
+    if (!email) { setRibError('Session expirée — reconnectez-vous'); return }
+
+    setRibUploading(true)
+    setRibError('')
+    setRibSuccess('')
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      fd.append('email', email)
+      fd.append('documentType', 'RIB')
+      const r = await fetch('/api/documents/upload', { method: 'POST', body: fd })
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}))
+        throw new Error(d.error || d.details || `Erreur ${r.status}`)
+      }
+      setRibSuccess('RIB soumis — en attente de validation. S\'il est validé, il remplacera l\'ancien.')
+      if (ribFileRef.current) ribFileRef.current.value = ''
+      await loadDocuments(email)
+      setTimeout(() => setRibSuccess(''), 8000)
+    } catch (err) {
+      setRibError(err.message || 'Erreur lors de l\'upload')
+    } finally {
+      setRibUploading(false)
     }
-    load()
-  }, [])
+  }
 
   const counts = {
     tous: documents.length,
-    approved: documents.filter(d => d.validation_status === 'approved').length,
+    approved: documents.filter(d => d.validation_status === 'approved' || d.validation_status === 'encoded').length,
     pending:  documents.filter(d => d.validation_status === 'pending' || !d.validation_status).length,
     rejected: documents.filter(d => d.validation_status === 'rejected').length,
   }
@@ -74,7 +129,17 @@ export default function DocumentsPage() {
     ? documents
     : statusFilter === 'pending'
       ? documents.filter(d => d.validation_status === 'pending' || !d.validation_status)
-      : documents.filter(d => d.validation_status === statusFilter)
+      : statusFilter === 'approved'
+        ? documents.filter(d => d.validation_status === 'approved' || d.validation_status === 'encoded')
+        : documents.filter(d => d.validation_status === statusFilter)
+
+  const submitLabel = latestRibStatus === 'approved' || latestRibStatus === 'encoded'
+    ? 'Soumettre un nouveau RIB'
+    : latestRibStatus === 'pending'
+      ? 'Remplacer le RIB en attente'
+      : latestRibStatus === 'rejected'
+        ? 'Soumettre un nouveau RIB'
+        : 'Soumettre mon RIB'
 
   return (
     <div className="admin-page-root">
@@ -84,7 +149,78 @@ export default function DocumentsPage() {
 
         <div className="admin-header">
           <h1>📄 Mes documents</h1>
-          <div className="small-muted">Tous vos documents uploadés et leurs statuts de validation</div>
+          <div className="small-muted">Documents à signer, demandes, et fichiers soumis (RIB, etc.)</div>
+        </div>
+
+        <AssignedDocumentsPanel />
+
+        {/* Soumettre / mettre à jour RIB */}
+        <div className="admin-card card" style={{padding:'20px 22px',marginBottom:20,border:'1px solid #bfdbfe',background:'linear-gradient(180deg,#eff6ff 0%,#fff 70%)'}}>
+          <div style={{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:16,flexWrap:'wrap'}}>
+            <div style={{flex:1,minWidth:220}}>
+              <div style={{fontSize:16,fontWeight:800,color:'#1e3a8a',marginBottom:6}}>🏦 Document RIB</div>
+              <div style={{fontSize:13,color:'#475569',lineHeight:1.5,marginBottom:10}}>
+                Vous pouvez soumettre un nouveau RIB à tout moment, même si un RIB a déjà été validé.
+                Une fois le nouveau document validé par l&apos;administration, il remplace l&apos;ancien.
+              </div>
+              {latestRibStatus === 'approved' || latestRibStatus === 'encoded' ? (
+                <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'6px 12px',background:'#dcfce7',border:'1px solid #86efac',borderRadius:20,fontSize:12,fontWeight:700,color:'#166534'}}>
+                  ✅ RIB actuel validé
+                </div>
+              ) : latestRibStatus === 'pending' ? (
+                <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'6px 12px',background:'#fef9c3',border:'1px solid #fde047',borderRadius:20,fontSize:12,fontWeight:700,color:'#854d0e'}}>
+                  ⏳ RIB en attente de validation
+                </div>
+              ) : latestRibStatus === 'rejected' ? (
+                <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'6px 12px',background:'#fee2e2',border:'1px solid #fca5a5',borderRadius:20,fontSize:12,fontWeight:700,color:'#991b1b'}}>
+                  ❌ Dernier RIB rejeté
+                </div>
+              ) : (
+                <div style={{display:'inline-flex',alignItems:'center',gap:8,padding:'6px 12px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:20,fontSize:12,fontWeight:700,color:'#374151'}}>
+                  📂 Aucun RIB soumis
+                </div>
+              )}
+            </div>
+            <div style={{display:'flex',flexDirection:'column',alignItems:'stretch',gap:8}}>
+              <input
+                ref={ribFileRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={handleRibUpload}
+                disabled={ribUploading}
+                style={{ display: 'none' }}
+              />
+              <button
+                type="button"
+                onClick={() => ribFileRef.current?.click()}
+                disabled={ribUploading || !email}
+                style={{
+                  padding:'12px 18px',
+                  background: ribUploading ? '#d1d5db' : '#2563eb',
+                  color:'#fff',
+                  border:'none',
+                  borderRadius:10,
+                  fontWeight:700,
+                  fontSize:14,
+                  cursor: ribUploading || !email ? 'not-allowed' : 'pointer',
+                  whiteSpace:'nowrap',
+                }}
+              >
+                {ribUploading ? '⏳ Envoi en cours…' : `📤 ${submitLabel}`}
+              </button>
+              <div style={{fontSize:11,color:'#94a3b8',textAlign:'center'}}>PDF uniquement — max 5 Mo</div>
+            </div>
+          </div>
+          {ribError && (
+            <div style={{marginTop:12,padding:'10px 12px',background:'#fee2e2',border:'1px solid #fca5a5',borderRadius:8,color:'#991b1b',fontSize:13,fontWeight:600}}>
+              ❌ {ribError}
+            </div>
+          )}
+          {ribSuccess && (
+            <div style={{marginTop:12,padding:'10px 12px',background:'#dcfce7',border:'1px solid #86efac',borderRadius:8,color:'#166534',fontSize:13,fontWeight:600}}>
+              ✅ {ribSuccess}
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -96,7 +232,7 @@ export default function DocumentsPage() {
           <div className="admin-card card" style={{padding:'64px 24px',textAlign:'center'}}>
             <div style={{fontSize:52,marginBottom:16}}>📋</div>
             <div style={{fontSize:18,fontWeight:700,color:'#1f2937',marginBottom:8}}>Aucun document</div>
-            <div style={{fontSize:14,color:'#9ca3af'}}>Les documents que vous envoyez apparaîtront ici avec leur statut de validation.</div>
+            <div style={{fontSize:14,color:'#9ca3af'}}>Utilisez le bouton ci-dessus pour soumettre votre RIB.</div>
           </div>
         ) : (
           <>
@@ -127,7 +263,7 @@ export default function DocumentsPage() {
                   <div style={{fontWeight:700,color:'#991b1b',marginBottom:2}}>
                     {counts.rejected} document{counts.rejected > 1 ? 's' : ''} rejeté{counts.rejected > 1 ? 's' : ''}
                   </div>
-                  <div style={{fontSize:13,color:'#b91c1c'}}>Consultez la raison du rejet et soumettez une nouvelle version si nécessaire.</div>
+                  <div style={{fontSize:13,color:'#b91c1c'}}>Consultez la raison du rejet et soumettez une nouvelle version via le bouton RIB ci-dessus.</div>
                 </div>
               </div>
             )}
@@ -144,7 +280,6 @@ export default function DocumentsPage() {
                     onMouseEnter={e=>e.currentTarget.style.boxShadow='0 4px 16px rgba(0,0,0,0.10)'}
                     onMouseLeave={e=>e.currentTarget.style.boxShadow='0 1px 4px rgba(0,0,0,0.06)'}>
 
-                    {/* Header */}
                     <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',
                       padding:'12px 16px',background:'#f9fafb',borderBottom:'1px solid #f0f0f0'}}>
                       <div style={{display:'flex',alignItems:'center',gap:8}}>
@@ -158,7 +293,6 @@ export default function DocumentsPage() {
                       </span>
                     </div>
 
-                    {/* Body */}
                     <div style={{padding:'16px',flex:1}}>
                       <div style={{fontWeight:700,fontSize:15,color:'#111827',marginBottom:10,
                         wordBreak:'break-word',lineHeight:'1.4'}}>{doc.name || 'Document'}</div>
@@ -178,17 +312,30 @@ export default function DocumentsPage() {
                           <div style={{fontSize:13,color:'#b91c1c',lineHeight:'1.5'}}>{doc.rejection_reason}</div>
                         </div>
                       )}
+                      {doc.validation_status === 'replaced' && (
+                        <div style={{marginTop:12,padding:'10px 12px',background:'#f3f4f6',border:'1px solid #d1d5db',borderRadius:8,fontSize:13,color:'#4b5563'}}>
+                          Remplacé par un RIB plus récent
+                        </div>
+                      )}
                     </div>
 
-                    {/* Footer */}
                     <div style={{padding:'12px 16px',borderTop:'1px solid #f0f0f0',background:'#fafafa'}}>
-                      <a href={doc.url || `/api/documents/serve?id=${doc.id}`}
-                        target="_blank" rel="noopener noreferrer"
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const url = doc.url || `/api/documents/serve?id=${doc.id}`
+                          try {
+                            await openAuthenticatedUrl(url)
+                          } catch (err) {
+                            alert(err.message || 'Impossible d\'ouvrir le document')
+                          }
+                        }}
                         style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8,width:'100%',
                           background:'#2563eb',color:'#fff',padding:'9px 0',borderRadius:8,
-                          textDecoration:'none',fontWeight:600,fontSize:14,boxSizing:'border-box'}}>
+                          border:'none',cursor:'pointer',fontWeight:600,fontSize:14,boxSizing:'border-box'}}
+                      >
                         👁️ Voir le document
-                      </a>
+                      </button>
                     </div>
                   </div>
                 )
@@ -196,6 +343,7 @@ export default function DocumentsPage() {
             </div>
           </>
         )}
+        <DispatcherRgpdNotice />
       </main>
     </div>
   )
