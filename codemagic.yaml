@@ -1,6 +1,26 @@
 # Configuration lue par Codemagic à la racine du dépôt.
-# L'app iPhone est dans mobile/. Elle charge https://fenix.nexio7.be.
+# L'app est dans mobile/. Elle charge https://fenix.nexio7.be.
 workflows:
+  fenix-android:
+    name: Fénix Android
+    max_build_duration: 60
+    instance_type: linux_x2
+    working_directory: mobile
+    environment:
+      java: 21
+      node: 22
+    scripts:
+      - name: Installer les dépendances
+        script: npm install
+      - name: Préparer le projet Android
+        script: npx cap sync android
+      - name: Compiler l'APK d'essai
+        script: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleDebug
+    artifacts:
+      - mobile/android/app/build/outputs/apk/debug/*.apk
   fenix-ios:
     name: Fénix iOS
     max_build_duration: 60
