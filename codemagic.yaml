@@ -36,7 +36,7 @@ workflows:
         XCODE_WORKSPACE: App.xcworkspace
         XCODE_SCHEME: App
       node: 22
-      xcode: latest
+      xcode: 16.4
       cocoapods: default
     scripts:
       - name: Installer les dépendances
@@ -54,7 +54,8 @@ workflows:
           cd ios/App
           xcode-project build-ipa \
             --workspace "$XCODE_WORKSPACE" \
-            --scheme "$XCODE_SCHEME"
+            --scheme "$XCODE_SCHEME" \
+            --disable-xcpretty
     artifacts:
       - mobile/ios/App/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
