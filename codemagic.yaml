@@ -57,9 +57,10 @@ workflows:
             --scheme "$XCODE_SCHEME" \
             --ipa-directory "$CM_BUILD_DIR/output/ipa" \
             --disable-xcpretty
+          find "$CM_BUILD_DIR" -name '*.ipa' -exec cp -f {} "$CM_BUILD_DIR/output/ipa/" \;
           ls -la "$CM_BUILD_DIR/output/ipa"
     artifacts:
-      - output/ipa/*.ipa
+      - $CM_BUILD_DIR/output/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
