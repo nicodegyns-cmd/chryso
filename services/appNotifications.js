@@ -3,6 +3,9 @@
  * N'envoie rien à la place du mail : un échec ici ne doit jamais remonter à l'envoi SMTP.
  * Les secrets (mot de passe temporaire, lien de reset, lien d'invitation) ne sont pas stockés.
  */
+const crypto = require('crypto')
+const fs = require('fs')
+const path = require('path')
 const { getPool } = require('./db')
 
 const BODY_MAX = 1200
@@ -214,6 +217,9 @@ async function recordEmailNotification(options = {}) {
       [user.id, user.email, notice.kind, notice.title, notice.body, notice.href, notice.emailSubject]
     )
     stored += 1
+    sendPushToUser(user.id, notice).catch((err) => {
+      console.warn('[AppNotifications] push non envoyé:', err.message)
+    })
   }
   return { stored }
 }
@@ -305,6 +311,111 @@ async function unregisterDevice(userId, token) {
     'DELETE FROM app_push_devices WHERE user_id = ? AND token = ?',
     [userId, deviceToken]
   )
+}
+
+let cachedServiceAccount
+let cachedAccessToken = null
+
+function loadServiceAccount() {
+  if (cachedServiceAccount !== undefined) return cachedServiceAccount
+  try {
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      cachedServiceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
+      return cachedServiceAccount
+    }
+    const candidates = [
+      process.env.FIREBASE_SERVICE_ACCOUNT_PATH,
+      path.join(process.cwd(), 'private', 'firebase-service-account.json'),
+    ].filter(Boolean)
+    for (const file of candidates) {
+      if (fs.existsSync(file)) {
+        cachedServiceAccount = JSON.parse(fs.readFileSync(file, 'utf8'))
+        return cachedServiceAccount
+      }
+    }
+  } catch (err) {
+    console.warn('[AppNotifications] compte Firebase illisible:', err.message)
+  }
+  cachedServiceAccount = null
+  return null
+}
+
+function b64url(value) {
+  return Buffer.from(value).toString('base64url')
+}
+
+async function firebaseAccessToken(account) {
+  const now = Math.floor(Date.now() / 1000)
+  if (cachedAccessToken && cachedAccessToken.exp > now + 60) return cachedAccessToken.value
+  const header = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
+  const claim = b64url(JSON.stringify({
+    iss: account.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  }))
+  const unsigned = `${header}.${claim}`
+  const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(account.private_key, 'base64url')
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${unsigned}.${signature}`,
+    }),
+  })
+  const data = await response.json()
+  if (!response.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || 'firebase_token')
+  }
+  cachedAccessToken = { value: data.access_token, exp: now + Number(data.expires_in || 3600) }
+  return data.access_token
+}
+
+async function sendPushToUser(userId, notice) {
+  const account = loadServiceAccount()
+  if (!account) return
+  const pool = getPool()
+  const found = await pool.query(
+    'SELECT token FROM app_push_devices WHERE user_id = ?',
+    [userId]
+  )
+  const tokens = (found.rows || found[0] || []).map((row) => row.token).filter(Boolean)
+  if (tokens.length === 0) return
+  const accessToken = await firebaseAccessToken(account)
+  const title = String(notice.title || 'Fénix').slice(0, 120)
+  const body = String(notice.body || '').replace(/\s+/g, ' ').trim().slice(0, 180)
+  for (const token of tokens) {
+    const response = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          token,
+          notification: { title, body },
+          data: { href: notice.href || '', title, body },
+          android: {
+            priority: 'HIGH',
+            notification: { channel_id: 'fenix', sound: 'default' },
+          },
+          apns: {
+            payload: { aps: { sound: 'default' } },
+          },
+        },
+      }),
+    })
+    if (response.status === 404 || response.status === 400) {
+      const detail = await response.json().catch(() => ({}))
+      const code = detail.error && detail.error.status
+      if (code === 'NOT_FOUND' || code === 'INVALID_ARGUMENT' || code === 'UNREGISTERED') {
+        await pool.query('DELETE FROM app_push_devices WHERE user_id = ? AND token = ?', [userId, token])
+      }
+    }
+  }
 }
 
 module.exports = {

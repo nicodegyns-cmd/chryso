@@ -33,6 +33,53 @@ const ADMIN_SIDEBAR_BOOT = `
 // Coque Android / iOS uniquement. Dans un navigateur, Capacitor n'existe pas : aucun effet.
 const NATIVE_SHELL_BOOT = `
 (function(){
+  function registerPush(cap, Push){
+    if (!Push || window.__fenixPushBound) return;
+    window.__fenixPushBound = true;
+    var deviceToken = '';
+    function platform(){
+      var name = cap.getPlatform ? cap.getPlatform() : 'android';
+      return name === 'ios' ? 'ios' : 'android';
+    }
+    function upload(){
+      try {
+        var session = localStorage.getItem('token') || '';
+        if (!session || !deviceToken) return;
+        var mark = deviceToken + '|' + session;
+        if (window.__fenixPushUploaded === mark) return;
+        fetch('/api/user/push-devices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + session },
+          body: JSON.stringify({ platform: platform(), token: deviceToken })
+        }).then(function(res){
+          if (res.ok) window.__fenixPushUploaded = mark;
+        }).catch(function(){});
+      } catch (e) {}
+    }
+    Push.addListener('registration', function(ev){
+      deviceToken = (ev && ev.value) || '';
+      upload();
+    });
+    Push.addListener('pushNotificationActionPerformed', function(action){
+      var data = action && action.notification && action.notification.data;
+      var href = data && data.href;
+      if (href && href.charAt(0) === '/') location.assign(href);
+    });
+    if (Push.createChannel) {
+      Push.createChannel({ id: 'fenix', name: 'Fénix', description: 'Alertes Fénix', importance: 5, visibility: 1 });
+    }
+    var ask = Push.requestPermissions ? Push.requestPermissions() : Promise.resolve({ receive: 'granted' });
+    Promise.resolve(ask).then(function(perm){
+      if (!perm || perm.receive === 'granted' || perm.receive === 'prompt') {
+        if (Push.register) Push.register();
+      }
+    }).catch(function(){});
+    document.addEventListener('visibilitychange', function(){
+      if (document.visibilityState === 'visible') upload();
+    });
+    window.addEventListener('fenix-user-activity', upload);
+    setInterval(upload, 15000);
+  }
   function start(){
     try {
       if (window.__fenixNativeShell) return;
@@ -54,6 +101,7 @@ const NATIVE_SHELL_BOOT = `
           if (App.exitApp) App.exitApp();
         });
       }
+      registerPush(cap, plugins.PushNotifications);
     } catch (e) {}
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
