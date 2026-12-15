@@ -91,8 +91,8 @@ const NATIVE_SHELL_BOOT = `
       var StatusBar = plugins.StatusBar;
       if (StatusBar) {
         if (StatusBar.setOverlaysWebView) StatusBar.setOverlaysWebView({ overlay: false });
-        if (StatusBar.setBackgroundColor) StatusBar.setBackgroundColor({ color: '#2563eb' });
-        if (StatusBar.setStyle) StatusBar.setStyle({ style: 'LIGHT' });
+        if (StatusBar.setBackgroundColor) StatusBar.setBackgroundColor({ color: '#f5f7fb' });
+        if (StatusBar.setStyle) StatusBar.setStyle({ style: 'DARK' });
       }
       var App = plugins.App;
       if (App && App.addListener) {

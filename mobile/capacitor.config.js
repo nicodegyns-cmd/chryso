@@ -16,11 +16,11 @@ const config = {
     errorPath: 'offline.html',
   },
   android: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#f5f7fb',
     allowMixedContent: cleartext,
   },
   ios: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#f5f7fb',
     contentInset: 'automatic',
   },
   plugins: {
@@ -34,8 +34,8 @@ const config = {
       splashImmersive: true,
     },
     StatusBar: {
-      style: 'LIGHT',
-      backgroundColor: '#2563eb',
+      style: 'DARK',
+      backgroundColor: '#f5f7fb',
       overlaysWebView: false,
     },
   },
