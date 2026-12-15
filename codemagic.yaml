@@ -55,9 +55,11 @@ workflows:
           xcode-project build-ipa \
             --workspace "$XCODE_WORKSPACE" \
             --scheme "$XCODE_SCHEME" \
+            --ipa-directory "$CM_BUILD_DIR/output/ipa" \
             --disable-xcpretty
+          ls -la "$CM_BUILD_DIR/output/ipa"
     artifacts:
-      - mobile/ios/App/build/ios/ipa/*.ipa
+      - output/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
