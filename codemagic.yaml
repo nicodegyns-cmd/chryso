@@ -36,7 +36,7 @@ workflows:
         XCODE_WORKSPACE: App.xcworkspace
         XCODE_SCHEME: App
       node: 22
-      xcode: 16.4
+      xcode: 26.6
       cocoapods: default
     scripts:
       - name: Installer les dépendances
