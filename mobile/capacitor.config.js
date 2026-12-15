@@ -38,6 +38,9 @@ const config = {
       backgroundColor: '#f5f7fb',
       overlaysWebView: false,
     },
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert'],
+    },
   },
 }
 
